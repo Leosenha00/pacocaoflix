@@ -182,6 +182,7 @@
             <button class="btn" id="btnEco" type="button">Economia de bateria: desligada</button>
             <button class="btn danger" id="btnHangup" type="button">Encerrar</button>
           </div>
+          <p class="status" id="screenStatus"></p>
           <p class="small">Economia de bateria: abaixa a resolução do vídeo (para 480p) e reduz a taxa de quadros, para gastar menos bateria e dados. A qualidade volta ao normal quando você desligar o modo.</p>
           <p class="small">Efeitos: o navegador pode aplicar desfoque de fundo quando disponível. Nesta versão, o efeito é simples e depende do aparelho — sem promessa de fundo virtual perfeito.</p>
         
@@ -203,7 +204,6 @@
               <button class="btn ghost" id="btnPacocaStart" type="button">Pode começar</button>
             </div>
             <p class="status" id="pacocaStatus">Modo local: sem chave do OpenRouter, a Paçoca responde com respostas prontas no aparelho.</p>
-          </div>
           <div class="card">
             <h3>OpenRouter — opcional (sua chave)</h3>
             <p class="small">Se você quiser respostas mais espertas da Paçoca, use a <b>sua própria chave do OpenRouter</b> (openrouter.ai). A chave fica <b>só no seu aparelho</b> (localStorage), <b>nunca é enviada para os nossos servidores</b> — porque não há servidor nesta versão — e <b>nunca está embutida no código</b>.</p>
@@ -283,7 +283,8 @@
           <button class="btn ghost small" data-go="home" type="button">Voltar</button>
           <div class="card">
             <h2>Desenhar junto</h2>
-            <p class="small">Nesta primeira versão o desenho é local (no seu aparelho) e a sincronização ao vivo precisa do servidor de sinalização — veja o README. Se vocês estiverem conectados na chamada, os traços também são enviados pela conexão de dados, quando disponível.</p>
+            <p class="small">Desenhe com o dedo na tela. Quando vocês estão conectados na chamada, os traços aparecem no aparelho da outra pessoa na hora; sem conexão, o desenho fica só neste aparelho.</p>
+            <p class="status" id="drawStatus">Só neste aparelho — entre na chamada para sincronizar com a outra pessoa.</p>
             <canvas id="drawCanvas" width="900" height="340"></canvas>
             <div class="controls">
               <input type="color" id="drawColor" value="#5865f2" style="flex:0 0 60px; padding:4px; height:44px">
@@ -324,7 +325,6 @@
 
       <footer>Paçocaflix — sem anúncio, sem torrent, sem pirataria.</footer>
     </main>
-</div>
 <nav class="tabbar" id="tabbar" aria-label="Navegação principal">
       <button class="tab-btn active" data-go="home" type="button"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M10 20v-6h4v6h5v-8h3L12 3 2 12h3v8z"/></svg><span>Início</span></button>
       <button class="tab-btn" data-go="call" type="button"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M17 10.5V7a1 1 0 0 0-1-1H4a1 1 0 0 0-1 1v10a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1v-3.5l4 4v-11l-4 4z"/></svg><span>Chamada</span></button>
@@ -333,6 +333,7 @@
       <button class="tab-btn" data-go="tasks" type="button"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 16.17 4.83 12l-1.42 1.41L9 19 21 7l-1.41-1.41L9 16.17z"/></svg><span>Tarefas</span><span class="tab-badge hidden" id="taskBadge">0</span></button>
       <button class="tab-btn" data-go="photos" type="button"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M21 19V5a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2zM8.5 13.5l2.5 3.01L14.5 12l4.5 6H5l3.5-4.5z"/></svg><span>Fotos</span></button>
     </nav>
+</div>
   <script src="app.js"></script>
 </body>
 </html>

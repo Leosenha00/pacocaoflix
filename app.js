@@ -162,7 +162,14 @@
     // Bottom tab bar: keep the active tab in sync with the open screen.
     document.querySelectorAll('.tab-btn[data-go]').forEach((b) =>
       b.classList.toggle('active', b.dataset.go === name));
-    window.scrollTo({ top: 0, behavior: 'smooth' });
+    // A rolagem vive dentro de .content (o app é uma coluna de altura
+    // fixa), então é ele que volta ao topo — window.scrollTo não faz
+    // nada aqui. Ao abrir o Desenhar, ajusta o canvas ao tamanho real
+    // da tela (ele fica escondido até a tela abrir).
+    const contentEl = document.querySelector('.content');
+    if (contentEl) contentEl.scrollTo({ top: 0 });
+    if (name === 'draw' && typeof resizeDrawCanvas === 'function') resizeDrawCanvas();
+    if (name === 'draw' && typeof updateDrawStatus === 'function') updateDrawStatus();
   }
   document.addEventListener('click', (e) => {
     const go = e.target.closest('[data-go]');
@@ -591,21 +598,28 @@
   function attachCall(call) {
     currentCall = call;
     call.on('stream', (remote) => { $('remoteVideo').srcObject = remote; peerStatus.innerHTML = '<b>Chamada conectada </b>'; });
-    call.on('close', () => { peerStatus.textContent = 'Chamada encerrada.'; $('remoteVideo').srcObject = null; });
+    call.on('close', () => { peerStatus.textContent = 'Chamada encerrada.'; $('remoteVideo').srcObject = null; updateDrawStatus(); });
     call.on('error', () => { peerStatus.textContent = 'A chamada caiu. Tente ligar de novo.'; });
   }
   function wireData(conn) {
     conn.on('data', (msg) => handleSync(msg));
-    conn.on('open', () => peerStatus.innerHTML = '<b>Conectado — sincronização ligada.</b>');
+    conn.on('open', () => {
+      peerStatus.innerHTML = '<b>Conectado — sincronização ligada.</b>';
+      updateDrawStatus();
+    });
+    conn.on('close', () => updateDrawStatus());
   }
+  // Um único canal, criado uma vez: criar um BroadcastChannel novo a
+  // cada mensagem funciona para enviar, mas é desperdício e esconde
+  // erros — e o receptor é um só.
+  const bc = ('BroadcastChannel' in window) ? new BroadcastChannel('pacocaflix') : null;
+  function peerConnected() { return !!(dataConn && dataConn.open); }
   function sendSync(msg) {
-    if (dataConn && dataConn.open) { try { dataConn.send(msg); } catch (e) {} }
+    if (peerConnected()) { try { dataConn.send(msg); } catch (e) {} }
     // Também para abas do mesmo aparelho:
-    try { new BroadcastChannel('pacocaflix').postMessage(msg); } catch (e) {}
+    if (bc) { try { bc.postMessage(msg); } catch (e) {} }
   }
-  try {
-    new BroadcastChannel('pacocaflix').onmessage = (e) => handleSync(e.data);
-  } catch (e) {}
+  if (bc) bc.onmessage = (e) => handleSync(e.data);
 
   $('btnStartCall').addEventListener('click', async () => {
     initPeer();
@@ -661,19 +675,75 @@
     $('btnEco').classList.toggle('on', ecoMode);
     if (localStream) { localStream.getTracks().forEach((t) => t.stop()); localStream = null; await startLocal(); }
   });
+  // Compartilhar tela: o Safari do iPhone NÃO tem getDisplayMedia —
+  // não dá para compartilhar a tela do celular por um site/PWA.
+  // Detecta antes de tentar: sem suporte, o botão fica desligado e
+  // explica a limitação + a alternativa que funciona (Assistir junto).
+  // Com suporte (computador), troca o trilho de vídeo da chamada.
+  const screenSupported = !!(navigator.mediaDevices && navigator.mediaDevices.getDisplayMedia);
+  let screenStream = null, sharingScreen = false;
+  function refreshScreenButton() {
+    const btn = $('btnScreen'), st = $('screenStatus');
+    if (!btn) return;
+    if (!screenSupported) {
+      btn.disabled = true;
+      btn.textContent = 'Compartilhar tela (não funciona no iPhone)';
+      if (st) st.textContent = 'O Safari do iPhone não deixa nenhum site compartilhar a tela do celular — não é um problema do app. Para assistir junto, use a aba Assistir junto (YouTube sincronizado) ou o modo manual do Netflix / Disney+, cada um no seu aparelho.';
+    } else if (st && !sharingScreen) {
+      st.textContent = '';
+    }
+  }
+  function replaceCallVideoTrack(track) {
+    try {
+      if (!currentCall || !currentCall.peerConnection) return false;
+      const sender = currentCall.peerConnection.getSenders()
+        .find((s) => s.track && s.track.kind === 'video');
+      if (sender) { sender.replaceTrack(track); return true; }
+    } catch (e) { /* sem chamada ativa: só mostra na tela local */ }
+    return false;
+  }
+  async function stopScreenShare(restoreCamera) {
+    if (screenStream) {
+      screenStream.getTracks().forEach((t) => { try { t.stop(); } catch (e) {} });
+      screenStream = null;
+    }
+    sharingScreen = false;
+    const btn = $('btnScreen');
+    if (btn && screenSupported) btn.textContent = 'Compartilhar tela';
+    if ($('screenStatus')) $('screenStatus').textContent = restoreCamera ? 'Compartilhamento encerrado — câmera de volta.' : '';
+    if (restoreCamera) {
+      if (localStream) { localStream.getTracks().forEach((t) => { try { t.stop(); } catch (e) {} }); localStream = null; }
+      await startLocal();
+      if (localStream) replaceCallVideoTrack(localStream.getVideoTracks()[0] || null);
+    }
+  }
   $('btnScreen').addEventListener('click', async () => {
+    if (!screenSupported) {
+      if ($('screenStatus')) $('screenStatus').textContent = 'O Safari do iPhone não deixa nenhum site compartilhar a tela do celular. Use a aba Assistir junto para ver algo com a outra pessoa.';
+      return;
+    }
+    if (sharingScreen) { await stopScreenShare(true); return; }
     try {
       const screen = await navigator.mediaDevices.getDisplayMedia({ video: true, audio: false });
+      screenStream = screen;
+      sharingScreen = true;
       $('localVideo').srcObject = screen;
-      peerStatus.textContent = 'Compartilhando tela. Lembrete: Netflix / Disney+ ficam pretos por DRM — use o modo manual para eles.';
-      screen.getVideoTracks()[0].addEventListener('ended', async () => { await startLocal(); });
-    } catch (e) { peerStatus.textContent = 'Compartilhar tela cancelado ou não permitido.'; }
+      $('btnScreen').textContent = 'Parar de compartilhar';
+      if ($('screenStatus')) $('screenStatus').textContent = 'Compartilhando tela. Lembrete: Netflix / Disney+ ficam pretos por DRM — use o modo manual para eles.';
+      const track = screen.getVideoTracks()[0];
+      replaceCallVideoTrack(track);
+      if (track) track.addEventListener('ended', () => { stopScreenShare(true); });
+    } catch (e) {
+      if ($('screenStatus')) $('screenStatus').textContent = 'Compartilhar tela cancelado ou não permitido.';
+    }
   });
   $('btnHangup').addEventListener('click', () => {
     if (currentCall) currentCall.close();
+    if (screenStream) { screenStream.getTracks().forEach((t) => { try { t.stop(); } catch (e) {} }); screenStream = null; sharingScreen = false; }
     if (localStream) localStream.getTracks().forEach((t) => t.stop());
     localStream = null; $('localVideo').srcObject = null; $('remoteVideo').srcObject = null;
     peerStatus.textContent = 'Chamada encerrada.';
+    updateDrawStatus();
   });
 
   /* ---------- Assistir junto ---------- */
@@ -804,6 +874,7 @@
         : 'A outra pessoa apertou PAUSAR — pause aí também.';
     }
     if (msg.type === 'draw' && msg.points) drawRemote(msg.points, msg.color, msg.size);
+    if (msg.type === 'draw-clear') { try { ctx.clearRect(0, 0, canvas.width, canvas.height); hasDrawing = false; } catch (e) {} }
   }
   $('btnManualPlay').addEventListener('click', () => {
     const t = $('manualTitle').value.trim() || 'o que vocês combinaram';
@@ -816,29 +887,94 @@
   });
 
   /* ---------- Desenhar junto ---------- */
+  // Por que não funcionava: o canvas tinha tamanho fixo de 900x340 no
+  // atributo, mas era exibido com ~350px de largura — o traço saía
+  // achatado e as coordenadas absolutas não batiam no aparelho da
+  // outra pessoa. Agora o canvas tem o tamanho real da tela (vezes a
+  // densidade de pixels) e os traços viajam como frações de 0 a 1,
+  // então funcionam em qualquer tamanho de tela.
   const canvas = $('drawCanvas'), ctx = canvas.getContext('2d');
-  let drawing = false, last = null;
+  let drawing = false, last = null, hasDrawing = false;
+  function resizeDrawCanvas() {
+    const rect = canvas.getBoundingClientRect();
+    if (!rect.width || !rect.height) return; // tela ainda escondida
+    const dpr = Math.min(window.devicePixelRatio || 1, 2);
+    const w = Math.round(rect.width * dpr), h = Math.round(rect.height * dpr);
+    if (canvas.width === w && canvas.height === h) return;
+    if (hasDrawing) return; // não apaga um desenho em andamento ao trocar de tela
+    canvas.width = w; canvas.height = h;
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    ctx.lineCap = 'round'; ctx.lineJoin = 'round';
+  }
+  // Posição em pixels CSS (o contexto já está escalado pelo dpr).
   function pos(e) {
     const r = canvas.getBoundingClientRect();
-    const x = (e.touches ? e.touches[0].clientX : e.clientX) - r.left;
-    const y = (e.touches ? e.touches[0].clientY : e.clientY) - r.top;
-    return { x: x * (canvas.width / r.width), y: y * (canvas.height / r.height) };
+    const x = (e.touches && e.touches[0] ? e.touches[0].clientX : e.clientX) - r.left;
+    const y = (e.touches && e.touches[0] ? e.touches[0].clientY : e.clientY) - r.top;
+    return { x, y };
+  }
+  // Frações 0..1: o mesmo traço cai no lugar certo em qualquer tela.
+  function norm(p) {
+    const r = canvas.getBoundingClientRect();
+    return { x: r.width ? p.x / r.width : 0, y: r.height ? p.y / r.height : 0 };
+  }
+  function denorm(p) {
+    const r = canvas.getBoundingClientRect();
+    return { x: p.x * r.width, y: p.y * r.height };
   }
   function line(a, b, color, size) {
-    ctx.strokeStyle = color; ctx.lineWidth = size; ctx.lineCap = 'round';
+    ctx.strokeStyle = color; ctx.lineWidth = size; ctx.lineCap = 'round'; ctx.lineJoin = 'round';
     ctx.beginPath(); ctx.moveTo(a.x, a.y); ctx.lineTo(b.x, b.y); ctx.stroke();
+    hasDrawing = true;
   }
-  function drawRemote(points, color, size) { for (let i = 1; i < points.length; i++) line(points[i - 1], points[i], color, size); }
-  canvas.addEventListener('pointerdown', (e) => { drawing = true; last = pos(e); canvas.setPointerCapture(e.pointerId); });
-  canvas.addEventListener('pointermove', (e) => {
+  function drawRemote(points, color, size) {
+    if (!points || points.length < 2) return;
+    resizeDrawCanvas();
+    const pts = points.map((p) => (p.x <= 1 && p.y <= 1 ? denorm(p) : p));
+    for (let i = 1; i < pts.length; i++) line(pts[i - 1], pts[i], color, size);
+  }
+  function updateDrawStatus() {
+    const el = $('drawStatus'); if (!el) return;
+    el.innerHTML = peerConnected()
+      ? '<b>Desenho sincronizado</b> — seus traços aparecem na tela da outra pessoa.'
+      : 'Só neste aparelho — entre na chamada para sincronizar com a outra pessoa.';
+  }
+  function startStroke(e) {
+    e.preventDefault();
+    resizeDrawCanvas();
+    drawing = true; last = pos(e);
+  }
+  function moveStroke(e) {
     if (!drawing) return;
+    e.preventDefault();
     const p = pos(e), color = $('drawColor').value, size = +$('drawSize').value;
     line(last, p, color, size);
-    sendSync({ type: 'draw', points: [last, p], color, size });
+    sendSync({ type: 'draw', points: [norm(last), norm(p)], color, size });
     last = p;
+  }
+  function endStroke() { drawing = false; last = null; }
+  if ('PointerEvent' in window) {
+    canvas.addEventListener('pointerdown', startStroke);
+    canvas.addEventListener('pointermove', moveStroke);
+    // pointerleave NÃO para o traço: com o dedo na borda do canvas ele
+    // dispara no meio do desenho. Só pointerup / pointercancel param.
+    canvas.addEventListener('pointerup', endStroke);
+    canvas.addEventListener('pointercancel', endStroke);
+    canvas.addEventListener('pointerdown', (e) => { try { canvas.setPointerCapture(e.pointerId); } catch (err) {} });
+  } else {
+    // Safari antigo sem PointerEvent: toque direto, sem rolagem da página.
+    canvas.addEventListener('touchstart', startStroke, { passive: false });
+    canvas.addEventListener('touchmove', moveStroke, { passive: false });
+    canvas.addEventListener('touchend', endStroke);
+    canvas.addEventListener('touchcancel', endStroke);
+  }
+  $('btnClearDraw').addEventListener('click', () => {
+    ctx.clearRect(0, 0, canvas.width, canvas.height);
+    hasDrawing = false;
+    sendSync({ type: 'draw-clear' });
   });
-  ['pointerup', 'pointercancel', 'pointerleave'].forEach((ev) => canvas.addEventListener(ev, () => { drawing = false; last = null; }));
-  $('btnClearDraw').addEventListener('click', () => ctx.clearRect(0, 0, canvas.width, canvas.height));
+  window.addEventListener('resize', () => { if ($('screen-draw').classList.contains('active')) resizeDrawCanvas(); });
+  window.addEventListener('orientationchange', () => { setTimeout(resizeDrawCanvas, 300); });
 
   /* ---------- Tarefas (Supabase quando logado na nuvem, local se não) ---------- */
   let tasksCache = store.get('pacocaflix_tasks', []);
@@ -1143,6 +1279,8 @@
 
   refreshOpenRouterStatus();
   refreshPrivacy();
+  refreshScreenButton();
+  updateDrawStatus();
   renderTasks();
   renderPhotos();
   refreshUser();

@@ -39,6 +39,47 @@ removidos por completo. Não é uma cópia do Discord.
 > no seu próprio aparelho, com a sua assinatura, e o Paçocaflix só sincroniza
 > play / pausa / tempo entre vocês (modo manual).
 
+## Rolagem, desenho e compartilhar tela — corrigidos (09/12/2026)
+
+**Rolagem / enquadramento (09/12/2026):** depois do login o conteúdo
+ficava escondido atrás da barra inferior e do rodapé, e não dava para
+rolar até o fim. Causa: a barra inferior estava **fora** da coluna do
+app (`.app`) e flutuava por cima do conteúdo, com um `padding-bottom`
+menor que a altura real dela (a safe-area do iPhone não entrava na
+conta). Corrigido: a barra inferior agora é o último filho da coluna
+do app, em fluxo normal — nada fica por baixo dela —, `.main` e
+`.content` têm `min-height: 0` para a rolagem interna funcionar, e
+trocar de tela volta ao topo **do `.content`** (o `window.scrollTo`
+antigo não fazia nada, porque a rolagem vive dentro do `.content`).
+Também foi removido um `</div>` sobrando no painel da Paçoca, que
+deixava o HTML da tela de chamada desbalanceado (64 aberturas contra
+65 fechamentos).
+
+**Desenhar junto (09/12/2026):** o canvas tinha tamanho fixo de
+900×340 mas era exibido com ~350px de largura — o traço saía achatado
+e as coordenadas absolutas não batiam no aparelho da outra pessoa.
+Corrigido: o canvas agora tem o tamanho real da tela (vezes a
+densidade de pixels), o toque usa `preventDefault` + captura de
+ponteiro (com fallback de toque para Safari antigo) e o
+`pointerleave` não interrompe mais o traço no meio. Os traços viajam
+como **frações de 0 a 1**, então caem no lugar certo em qualquer
+tamanho de tela. A sincronização usa a conexão de dados da chamada
+(PeerJS) e o BroadcastChannel entre abas do mesmo aparelho, com
+status visível na tela: **"Desenho sincronizado"** quando conectado
+ou **"Só neste aparelho"** quando não. O botão Limpar também
+sincroniza (apaga nos dois aparelhos).
+
+**Compartilhar tela (09/12/2026):** o botão chamava
+`getDisplayMedia` sem verificar se existia — e **o Safari do iPhone
+não tem `getDisplayMedia`: nenhum site ou PWA consegue compartilhar
+a tela do celular**. Agora o app detecta antes: no iPhone o botão
+fica desligado e explica a limitação, indicando a alternativa que
+funciona — a aba **Assistir junto** (YouTube sincronizado) ou o modo
+manual do Netflix / Disney+. No computador, onde o recurso existe,
+compartilhar funciona de verdade: troca o trilho de vídeo da chamada
+(`replaceTrack`), mostra a tela no vídeo local e volta para a câmera
+quando o compartilhamento termina.
+
 ## Login — corrigido (09/12/2026): entrar com @ funciona em qualquer aparelho
 
 O login por @ **não funcionava num aparelho novo**: o app só sabia
@@ -124,8 +165,11 @@ Antes, a barra inferior aparecia mesmo sem login. Corrigido:
   demonstração local (só neste aparelho) até a conexão voltar.
   Não use aqui uma senha que você usa em outro lugar.
 - **Chamadas WebRTC (PeerJS, nuvem pública gratuita, sem chave):** vídeo/áudio,
-  mic/câmera, compartilhar tela, só áudio, modo economia de bateria (480p).
-  Áudio com redução de ruído e cancelamento de eco ligados, voz em primeiro plano.
+  mic/câmera, só áudio, modo economia de bateria (480p).
+  **Compartilhar tela só funciona no computador:** o Safari do iPhone
+  não tem `getDisplayMedia`, então no iPhone o botão fica desligado e
+  explica — use Assistir junto ou o modo manual. Áudio com redução de
+  ruído e cancelamento de eco ligados, voz em primeiro plano.
 - **Assistir junto:** YouTube público via IFrame API oficial, com play/pausa/
   tempo sincronizados; modo manual para Netflix / Disney+.
 - **Temas de cinema:** quando a Paçoca começa uma sessão — por exemplo
@@ -141,8 +185,11 @@ Antes, a barra inferior aparecia mesmo sem login. Corrigido:
   uma automação no app Atalhos (abrir o Paçocaflix → ligar o Foco) — feita
   por você, no seu iPhone. Guia oficial da Apple:
   https://support.apple.com/pt-br/guide/iphone/iph5c3f5b77b/ios
-- **Desenhar junto:** canvas local; traços também vão pela conexão de dados
-  da chamada, quando disponível.
+- **Desenhar junto:** canvas com o tamanho real da tela, desenho com
+  o dedo, cores e tamanhos; traços sincronizam com a outra pessoa
+  quando conectados na chamada (coordenadas normalizadas de 0 a 1),
+  com status "Desenho sincronizado" / "Só neste aparelho". Limpar
+  também sincroniza.
 - **Afazeres do dia e Fotos:** quando você está logado na nuvem, sincronizam
   com o Supabase (tabelas `tasks` e `photos`) e valem nos dois aparelhos;
   sem conexão, ficam salvos no aparelho (localStorage) e sincronizam
