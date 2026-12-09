@@ -5,6 +5,9 @@
 -- Nenhuma chave secreta vai aqui: o app usa só a chave pública "anon".
 -- Verificado em 09/12/2026: tabelas profiles/tasks/photos/rooms, RLS ligado,
 -- grants explícitos e política de leitura anônima só de @/nome (sem e-mail).
+-- Atualizado em 09/12/2026: função email_for_handle (abaixo) para o login
+-- por @ funcionar em QUALQUER aparelho. Pode rodar o arquivo de novo: ele
+-- só cria o que ainda não existe, não apaga nada.
 
 -- Necessário para gen_random_uuid()
 create extension if not exists "pgcrypto";
@@ -146,3 +149,28 @@ drop trigger if exists on_auth_user_created on auth.users;
 create trigger on_auth_user_created
   after insert on auth.users
   for each row execute function public.handle_new_user();
+
+-- ---------------------------------------------------------------------------
+-- Login por @ em qualquer aparelho (novo, 09/12/2026)
+-- ---------------------------------------------------------------------------
+-- O Supabase Auth só entra com e-mail, e o e-mail de ninguém pode ser
+-- lido direto da tabela profiles por anônimos. Esta função resolve o
+-- problema: dada um @ exato, ela devolve SÓ o e-mail daquela conta
+-- (mais nada), para o app entrar com e-mail + senha. Ela é
+-- "security definer" (roda com os privilégios do dono do banco) e só
+-- aceita um @ exato — não lista usuários, não busca por pedaço de @.
+-- Rode este arquivo de novo no SQL Editor para criar a função.
+create or replace function public.email_for_handle(p_handle text)
+returns text
+language sql
+security definer
+stable
+set search_path = public
+as $$
+  select email
+  from public.profiles
+  where handle = lower(trim(both '@' from coalesce(p_handle, '')))
+  limit 1;
+$$;
+revoke all on function public.email_for_handle(text) from public;
+grant execute on function public.email_for_handle(text) to anon, authenticated;

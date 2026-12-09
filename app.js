@@ -102,6 +102,29 @@
     const m = store.get('pacocaflix_handle_emails', {});
     return m[normalizeHandle(handle)] || null;
   }
+  // Resolve um @ para o e-mail da conta, em QUALQUER aparelho:
+  // 1) RPC email_for_handle no Supabase (função security definer em
+  //    supabase.sql — devolve SÓ o e-mail daquele @ exato, mais nada);
+  // 2) mapa @ -> e-mail guardado neste aparelho (primeiro login);
+  // 3) conta local de demonstração deste aparelho.
+  // Devolve o e-mail, ou null quando não achou nenhuma conta com esse @.
+  async function resolveLoginEmail(raw) {
+    const v = (raw || '').trim().toLowerCase();
+    if (/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(v)) return v; // já é e-mail
+    const handle = normalizeHandle(v);
+    if (!handle) return null;
+    if (sbReady && sb) {
+      try {
+        const { data, error } = await sb.rpc('email_for_handle', { p_handle: handle });
+        if (!error && data) return String(data).toLowerCase();
+      } catch (e) { /* sem RPC ainda (SQL novo não rodado) — cai para o local */ }
+    }
+    const local = emailForHandle(handle);
+    if (local) return local;
+    const u = findUserByHandle(handle);
+    if (u && u.email) return u.email.toLowerCase();
+    return null;
+  }
   async function applySupabaseSession(session) {
     sbUser = session.user;
     const prof = await fetchSupabaseProfile(sbUser.id);
@@ -117,6 +140,8 @@
     sessionUser = { name, handle, email: sbUser.email, supabase: true };
     store.set('pacocaflix_session', sessionUser);
     refreshUser();
+    // Com a sessão da nuvem, carrega tarefas e fotos do banco.
+    loadCloudData();
   }
 
   /* ---------- Navegação ---------- */
@@ -191,7 +216,7 @@
     const hh = $('helloHandle'); if (hh) hh.textContent = u && u.handle ? '@' + u.handle : '—';
     $('btnLogout').style.display = u ? '' : 'none';
     updateAuthMode();
-    if (u) show('home'); else show('auth');
+    if (u) { show('home'); checkPermissions(); } else show('auth');
   }
   function hashDemo(s) { // só para não guardar a senha em texto puro no demo local
     let h = 0; for (let i = 0; i < s.length; i++) { h = (h * 31 + s.charCodeAt(i)) >>> 0; }
@@ -208,6 +233,26 @@
     refreshUser();
     return true;
   }
+  // Modos da tela de auth: "Criar conta" ou "Já tenho conta".
+  // Em "Já tenho conta", nome e @ somem — só entram e-mail/@ + senha.
+  let authMode = 'signup';
+  function setAuthMode(mode) {
+    authMode = mode;
+    const signup = mode === 'signup';
+    $('authTitle').textContent = signup ? 'Crie sua primeira conta' : 'Entrar no Paçocaflix';
+    $('authSignupFields').classList.toggle('hidden', !signup);
+    $('authTabSignup').classList.toggle('active', signup);
+    $('authTabLogin').classList.toggle('active', !signup);
+    $('btnCreate').classList.toggle('hidden', !signup);
+    $('btnLogin').textContent = signup ? 'Já tenho conta — fazer login' : 'Entrar';
+    $('btnLogin').classList.toggle('ghost', signup);
+    $('authPass').setAttribute('autocomplete', signup ? 'new-password' : 'current-password');
+    $('authPass').placeholder = signup ? 'Crie uma senha só para o Paçocaflix' : 'Sua senha do Paçocaflix';
+    $('authMsg').textContent = '';
+    if (!signup) $('authEmail').focus();
+  }
+  $('authTabSignup').addEventListener('click', () => setAuthMode('signup'));
+  $('authTabLogin').addEventListener('click', () => setAuthMode('login'));
   $('btnCreate').addEventListener('click', async () => {
     const name = $('authName').value.trim();
     const handle = normalizeHandle($('authHandle').value);
@@ -259,28 +304,27 @@
     refreshUser();
   });
   $('btnLogin').addEventListener('click', async () => {
+    // No modo "Criar conta", este botão é só o atalho para o modo login.
+    if (authMode === 'signup') { setAuthMode('login'); return; }
     const raw = ($('authEmail').value.trim() || '').toLowerCase();
     const pass = $('authPass').value;
-    if (!raw || pass.length < 4) { $('authMsg').textContent = 'Digite seu e-mail/@ e a senha.'; return; }
-    const looksLikeHandle = raw.startsWith('@') || !raw.includes('@');
+    if (!raw || pass.length < 4) { $('authMsg').textContent = 'Digite seu e-mail ou @ e a senha.'; return; }
+    $('authMsg').textContent = 'Entrando…';
+    // Login por @ em qualquer aparelho: o @ vira e-mail pela função
+    // email_for_handle no Supabase; se ela ainda não existir (SQL novo
+    // não rodado), cai para o mapa local e para a conta local.
+    const email = await resolveLoginEmail(raw);
+    if (!email) {
+      if (tryLocalLogin(raw, pass)) return; // conta local antiga deste aparelho
+      $('authMsg').textContent = 'Não achei nenhuma conta com esse @. Confira o @ (ex.: @leo) ou crie a conta em “Criar conta”.';
+      return;
+    }
     if (sbReady) {
-      let email = raw;
-      if (looksLikeHandle) {
-        // O Supabase Auth só entra com e-mail; o @ vira e-mail pelo mapa
-        // guardado neste aparelho no primeiro login por e-mail.
-        email = emailForHandle(raw);
-        if (!email) {
-          if (tryLocalLogin(raw, pass)) return; // conta local antiga deste aparelho
-          $('authMsg').textContent = 'Não achei esse @ neste aparelho. Entre com seu e-mail desta vez — depois o @ funciona aqui também.';
-          return;
-        }
-      }
-      $('authMsg').textContent = 'Entrando…';
       try {
         const { data, error } = await sb.auth.signInWithPassword({ email, password: pass });
         if (error) {
           if (tryLocalLogin(raw, pass)) return; // conta local antiga deste aparelho
-          $('authMsg').textContent = 'E-mail/@ ou senha não conferem.';
+          $('authMsg').textContent = 'E-mail/@ ou senha não conferem. Confira e tente de novo.';
           return;
         }
         if (data && data.session) { await applySupabaseSession(data.session); $('authMsg').textContent = ''; }
@@ -299,6 +343,10 @@
     sbUser = null;
     sessionUser = null;
     store.set('pacocaflix_session', null);
+    tasksCache = store.get('pacocaflix_tasks', []);
+    photosCache = store.get('pacocaflix_photos', []);
+    renderTasks();
+    renderPhotos();
     refreshUser();
   });
   $('btnTelegram').addEventListener('click', () => {
@@ -376,11 +424,119 @@
     window.addEventListener('load', () => navigator.serviceWorker.register('./sw.js').catch(() => {}));
   }
   const isStandalone = window.matchMedia('(display-mode: standalone)').matches || window.navigator.standalone;
-  $('installStatus').innerHTML = isStandalone
-    ? '<b>Você já está usando como aplicativo instalado. </b>'
-    : 'Ainda não instalado como PWA — no Safari, Compartilhar → “Adicionar à Tela de Início”.';
-  $('btnInstall').addEventListener('click', () => {
+  let deferredPrompt = null;
+  function refreshInstallStatus() {
+    const el = $('installStatus'); if (!el) return;
+    if (isStandalone) { el.innerHTML = '<b>Você já está usando como aplicativo instalado. </b>'; return; }
+    el.innerHTML = deferredPrompt
+      ? '<b>Dá para instalar agora:</b> toque em “Instalar o app” abaixo.'
+      : 'Ainda não instalado como PWA — no Safari, Compartilhar → “Adicionar à Tela de Início”.';
+    const btn = $('btnInstall');
+    if (btn) btn.textContent = deferredPrompt ? 'Instalar o app' : 'Como instalar (PWA)';
+  }
+  window.addEventListener('beforeinstallprompt', (e) => {
+    e.preventDefault();
+    deferredPrompt = e;
+    refreshInstallStatus();
+  });
+  window.addEventListener('appinstalled', () => {
+    deferredPrompt = null;
+    refreshInstallStatus();
+    // Depois de instalar, o próximo passo é permitir câmera e microfone.
+    show('home');
+    const card = $('permCard');
+    if (card) card.scrollIntoView({ behavior: 'smooth', block: 'start' });
+    $('permStatus').textContent = 'App instalado! Agora permita a câmera e o microfone abaixo para poder ligar.';
+  });
+  refreshInstallStatus();
+  $('btnInstall').addEventListener('click', async () => {
+    if (deferredPrompt) {
+      deferredPrompt.prompt();
+      try { await deferredPrompt.userChoice; } catch (e) {}
+      deferredPrompt = null;
+      refreshInstallStatus();
+      return;
+    }
     alert('Instalar no iPhone (Safari):\n1. Abra este site no Safari.\n2. Toque em Compartilhar.\n3. Toque em “Adicionar à Tela de Início”.\n4. Abra o ícone Paçocaflix — ele abre em tela cheia.');
+  });
+
+  /* ---------- Permissões (só depois do login, na Início) ---------- */
+  // Estados: "permitido", "negado", "não pedido". Nada é pedido antes
+  // do login (o card só existe na tela Início, que o auth gate esconde).
+  function permLabel(state) {
+    if (state === 'granted' || state === 'permitido') return 'Permitido';
+    if (state === 'denied' || state === 'negado') return 'Negado';
+    return 'Não pedido';
+  }
+  function setPermPill(id, state) {
+    const el = $(id); if (!el) return;
+    el.textContent = permLabel(state);
+    el.classList.toggle('ok', state === 'granted' || state === 'permitido');
+    el.classList.toggle('no', state === 'denied' || state === 'negado');
+  }
+  async function queryPerm(name) {
+    try {
+      if (!navigator.permissions || !navigator.permissions.query) return null;
+      const r = await navigator.permissions.query({ name });
+      return r.state;
+    } catch (e) { return null; }
+  }
+  async function checkPermissions() {
+    if (!currentUser()) return;
+    const cam = await queryPerm('camera');
+    const mic = await queryPerm('microphone');
+    const notif = ('Notification' in window) ? Notification.permission : null;
+    setPermPill('permCameraStatus', cam || (localStream ? 'granted' : 'prompt'));
+    setPermPill('permMicStatus', mic || (localStream ? 'granted' : 'prompt'));
+    setPermPill('permNotifyStatus', notif || 'prompt');
+  }
+  async function requestCamera() {
+    try {
+      const s = await navigator.mediaDevices.getUserMedia({ video: true });
+      s.getTracks().forEach((t) => t.stop());
+      setPermPill('permCameraStatus', 'granted');
+      $('permStatus').textContent = 'Câmera permitida. ';
+      return true;
+    } catch (e) {
+      setPermPill('permCameraStatus', 'denied');
+      $('permStatus').textContent = 'Câmera negada ou bloqueada. Para pedir de novo, vá em Ajustes do iPhone → Paçocaflix → Câmera.';
+      return false;
+    }
+  }
+  async function requestMic() {
+    try {
+      const s = await navigator.mediaDevices.getUserMedia({ audio: true });
+      s.getTracks().forEach((t) => t.stop());
+      setPermPill('permMicStatus', 'granted');
+      $('permStatus').textContent = 'Microfone permitido. ';
+      return true;
+    } catch (e) {
+      setPermPill('permMicStatus', 'denied');
+      $('permStatus').textContent = 'Microfone negado ou bloqueado. Para pedir de novo, vá em Ajustes do iPhone → Paçocaflix → Microfone.';
+      return false;
+    }
+  }
+  async function requestNotify() {
+    if (!('Notification' in window)) { $('permStatus').textContent = 'Notificações não funcionam neste navegador.'; return false; }
+    try {
+      const res = await Notification.requestPermission();
+      setPermPill('permNotifyStatus', res);
+      $('permStatus').textContent = res === 'granted'
+        ? 'Notificações permitidas. '
+        : 'Notificações negadas. Para mudar, vá em Ajustes do iPhone → Paçocaflix → Notificações.';
+      return res === 'granted';
+    } catch (e) { return false; }
+  }
+  $('btnPermCamera').addEventListener('click', () => { requestCamera().then(() => checkPermissions()); });
+  $('btnPermMic').addEventListener('click', () => { requestMic().then(() => checkPermissions()); });
+  $('btnPermNotify').addEventListener('click', () => { requestNotify().then(() => checkPermissions()); });
+  $('btnPermAll').addEventListener('click', async () => {
+    $('permStatus').textContent = 'Pedindo as permissões…';
+    await requestCamera();
+    await requestMic();
+    await requestNotify();
+    await checkPermissions();
+    $('permStatus').textContent = 'Pronto! Confira acima o que ficou permitido.';
   });
 
   /* ---------- Chamadas WebRTC / PeerJS ---------- */
@@ -494,14 +650,14 @@
   });
   $('btnAudioOnly').addEventListener('click', async () => {
     audioOnly = !audioOnly;
-    $('btnAudioOnly').textContent = audioOnly ? ' Só áudio: ligado' : ' Só áudio';
+    $('btnAudioOnly').textContent = audioOnly ? 'Só áudio: ligado' : 'Somente áudio';
     $('btnAudioOnly').classList.toggle('on', audioOnly);
     if (localStream) { localStream.getTracks().forEach((t) => t.stop()); localStream = null; }
     await startLocal();
   });
   $('btnEco').addEventListener('click', async () => {
     ecoMode = !ecoMode;
-    $('btnEco').textContent = ecoMode ? 'Economia de bateria: ligada (480p)' : ' Economia de bateria: desligada';
+    $('btnEco').textContent = ecoMode ? 'Economia de bateria: ligada (480p)' : 'Economia de bateria: desligada';
     $('btnEco').classList.toggle('on', ecoMode);
     if (localStream) { localStream.getTracks().forEach((t) => t.stop()); localStream = null; await startLocal(); }
   });
@@ -684,9 +840,30 @@
   ['pointerup', 'pointercancel', 'pointerleave'].forEach((ev) => canvas.addEventListener(ev, () => { drawing = false; last = null; }));
   $('btnClearDraw').addEventListener('click', () => ctx.clearRect(0, 0, canvas.width, canvas.height));
 
-  /* ---------- Tarefas ---------- */
+  /* ---------- Tarefas (Supabase quando logado na nuvem, local se não) ---------- */
+  let tasksCache = store.get('pacocaflix_tasks', []);
+  function tasksSyncNote() {
+    const el = $('tasksSyncStatus'); if (!el) return;
+    el.textContent = (sbReady && sbUser)
+      ? 'Sincronizado com a nuvem — vale nos dois aparelhos.'
+      : 'Salvo neste aparelho — sem conexão com a nuvem agora.';
+  }
+  function saveTasksLocal() {
+    store.set('pacocaflix_tasks', tasksCache.map((t) => ({ text: t.text, done: t.done, at: t.at })));
+  }
+  async function syncTasksFromCloud() {
+    tasksSyncNote();
+    if (!sbReady || !sb || !sbUser) return;
+    try {
+      const { data, error } = await sb.from('tasks').select('id,text,done,created_at').order('created_at');
+      if (error || !data) return;
+      tasksCache = data.map((t) => ({ id: t.id, text: t.text, done: !!t.done, at: t.created_at, cloud: true }));
+      saveTasksLocal();
+      renderTasks();
+    } catch (e) { /* fica o local */ }
+  }
   function renderTasks() {
-    const list = store.get('pacocaflix_tasks', []);
+    const list = tasksCache;
     // Badge da aba Tarefas: só os afazeres ainda não feitos.
     const pending = list.filter((t) => !t.done).length;
     const b = $('taskBadge');
@@ -694,29 +871,80 @@
       b.textContent = pending > 9 ? '9+' : String(pending);
       b.classList.toggle('hidden', pending === 0);
     }
+    tasksSyncNote();
     $('taskList').innerHTML = '';
     if (!list.length) { $('taskList').innerHTML = '<p class="small">Nenhum afazer ainda — adicione o primeiro </p>'; return; }
     list.forEach((t, i) => {
       const div = document.createElement('div');
       div.className = 'task' + (t.done ? ' done' : '');
-      div.innerHTML = '<input type="checkbox"' + (t.done ? ' checked' : '') + '><span></span><button class="btn ghost small" type="button"></button>';
+      div.innerHTML = '<input type="checkbox"' + (t.done ? ' checked' : '') + '><span></span><button class="btn ghost small" type="button">Excluir</button>';
       div.querySelector('span').textContent = t.text;
-      div.querySelector('input').addEventListener('change', (e) => { list[i].done = e.target.checked; store.set('pacocaflix_tasks', list); renderTasks(); });
-      div.querySelector('button').addEventListener('click', () => { list.splice(i, 1); store.set('pacocaflix_tasks', list); renderTasks(); });
+      div.querySelector('input').addEventListener('change', async (e) => {
+        t.done = e.target.checked;
+        saveTasksLocal();
+        if (t.cloud && sbReady && sb) {
+          try { await sb.from('tasks').update({ done: t.done }).eq('id', t.id); } catch (err) {}
+        }
+        renderTasks();
+      });
+      div.querySelector('button').addEventListener('click', async () => {
+        if (t.cloud && sbReady && sb) {
+          try { await sb.from('tasks').delete().eq('id', t.id); } catch (err) {}
+        }
+        tasksCache.splice(i, 1);
+        saveTasksLocal();
+        renderTasks();
+      });
       $('taskList').appendChild(div);
     });
   }
-  $('btnAddTask').addEventListener('click', () => {
+  $('btnAddTask').addEventListener('click', async () => {
     const v = $('taskInput').value.trim(); if (!v) return;
-    const list = store.get('pacocaflix_tasks', []);
-    list.push({ text: v, done: false, at: new Date().toISOString() });
-    store.set('pacocaflix_tasks', list); $('taskInput').value = ''; renderTasks();
+    const item = { text: v, done: false, at: new Date().toISOString() };
+    // Tenta a nuvem primeiro: se gravar lá, o item ganha id da nuvem.
+    if (sbReady && sb && sbUser) {
+      try {
+        const { data, error } = await sb.from('tasks')
+          .insert({ user_id: sbUser.id, text: v }).select('id,created_at').single();
+        if (!error && data) { item.id = data.id; item.at = data.created_at; item.cloud = true; }
+      } catch (e) { /* cai para o local */ }
+    }
+    tasksCache.push(item);
+    saveTasksLocal();
+    $('taskInput').value = '';
+    renderTasks();
   });
   $('taskInput').addEventListener('keydown', (e) => { if (e.key === 'Enter') $('btnAddTask').click(); });
 
-  /* ---------- Fotos ---------- */
+  /* ---------- Fotos (Supabase quando logado na nuvem, local se não) ---------- */
+  // A tabela photos guarda a URL/metadado da foto. Fotos pequenas (até
+  // ~1 MB) sincronizam entre aparelhos; fotos maiores ficam só neste
+  // aparelho e o app avisa. O envio para o Storage fica para depois.
+  let photosCache = store.get('pacocaflix_photos', []);
+  function photosSyncNote() {
+    const el = $('photosSyncStatus'); if (!el) return;
+    el.textContent = (sbReady && sbUser)
+      ? 'Sincronizado com a nuvem — vale nos dois aparelhos (fotos pequenas).'
+      : 'Salvo neste aparelho — sem conexão com a nuvem agora.';
+  }
+  function savePhotosLocal() { store.set('pacocaflix_photos', photosCache.slice(0, 12)); }
+  async function syncPhotosFromCloud() {
+    photosSyncNote();
+    if (!sbReady || !sb || !sbUser) return;
+    try {
+      const { data, error } = await sb.from('photos').select('id,url,created_at').order('created_at', { ascending: false }).limit(12);
+      if (error || !data) return;
+      const cloud = data.filter((p) => p.url).map((p) => p.url);
+      const seen = new Set(cloud);
+      photosCache = cloud.concat(photosCache.filter((src) => !seen.has(src))).slice(0, 12);
+      savePhotosLocal();
+      renderPhotos();
+    } catch (e) { /* fica o local */ }
+  }
+  function loadCloudData() { syncTasksFromCloud(); syncPhotosFromCloud(); }
   function renderPhotos() {
-    const photos = store.get('pacocaflix_photos', []);
+    const photos = photosCache;
+    photosSyncNote();
     const grid = $('photoGrid'); grid.innerHTML = '';
     if (!photos.length) { grid.innerHTML = '<div class="ph"><br>Suas fotos aparecem aqui</div>'; return; }
     photos.forEach((src) => {
@@ -727,11 +955,18 @@
   $('photoInput').addEventListener('change', (e) => {
     const file = e.target.files && e.target.files[0]; if (!file) return;
     const reader = new FileReader();
-    reader.onload = () => {
-      const photos = store.get('pacocaflix_photos', []);
-      photos.unshift(reader.result);
-      store.set('pacocaflix_photos', photos.slice(0, 12)); // limite local
+    reader.onload = async () => {
+      const src = reader.result;
+      photosCache.unshift(src);
+      photosCache = photosCache.slice(0, 12);
+      savePhotosLocal();
       renderPhotos();
+      // Sincroniza na nuvem quando a foto é pequena (data URL até ~1 MB).
+      if (sbReady && sb && sbUser && typeof src === 'string' && src.length < 1000000) {
+        try { await sb.from('photos').insert({ user_id: sbUser.id, url: src }); } catch (err) {}
+      } else if (sbReady && sbUser) {
+        $('photosSyncStatus').textContent = 'Foto grande demais para sincronizar agora — ficou só neste aparelho.';
+      }
     };
     reader.readAsDataURL(file);
   });

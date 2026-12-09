@@ -39,6 +39,50 @@ removidos por completo. Não é uma cópia do Discord.
 > no seu próprio aparelho, com a sua assinatura, e o Paçocaflix só sincroniza
 > play / pausa / tempo entre vocês (modo manual).
 
+## Login — corrigido (09/12/2026): entrar com @ funciona em qualquer aparelho
+
+O login por @ **não funcionava num aparelho novo**: o app só sabia
+transformar @ em e-mail por um mapa guardado naquele mesmo aparelho.
+Corrigido de verdade:
+
+- **Nova função no Supabase, `email_for_handle(p_handle)`**
+  (em `supabase.sql`, `security definer`): dado um @ exato, ela
+  devolve **só o e-mail daquela conta, mais nada** — não lista
+  usuários nem busca por pedaço de @. O app chama
+  `sb.rpc('email_for_handle', { p_handle })` e entra com
+  `signInWithPassword` usando o e-mail resolvido.
+- **Ordem de resolução no login:** 1) RPC no Supabase;
+  2) mapa @ → e-mail deste aparelho; 3) conta local de demonstração.
+  Se nada achar o @, o app diz claramente: "Não achei nenhuma conta
+  com esse @. Confira o @ ou crie a conta em Criar conta."
+- **Tela de login com dois modos claros:** abas **"Criar conta"**
+  (nome, @, e-mail, senha) e **"Já tenho conta"** (só **"E-mail ou @"**
+  + senha — nome e @ somem). Entrar com e-mail continua funcionando
+  igual.
+- ⚠️ **Rode o `supabase.sql` de novo no Supabase** (SQL Editor →
+  New query → Run) para criar a função `email_for_handle`. O arquivo
+  só cria o que ainda não existe — as tabelas já criadas não são
+  apagadas. Sem rodar, o login por @ num aparelho novo cai para o
+  mapa local (modo antigo).
+
+## Permissões — pedir ao instalar / ao entrar (novo, 09/12/2026)
+
+- **Card "Permissões do app" na Início (só depois do login):**
+  Câmera, Microfone e Notificações, cada uma com uma linha explicando
+  para que serve e o estado atual — **Permitido / Negado / Não pedido**
+  — e um botão "Permitir" por item, mais "Permitir tudo".
+  Os pedidos usam `getUserMedia` (câmera/mic) e
+  `Notification.requestPermission`. **Nada é pedido antes do login:**
+  o card fica na Início, que o auth gate esconde sem sessão.
+- Se uma permissão for negada, o iPhone só deixa pedir de novo em
+  Ajustes → Paçocaflix — o app explica isso na tela.
+- **Instalar como PWA:** o app escuta `beforeinstallprompt` e, quando
+  o navegador oferece, mostra o botão **"Instalar o app"** (em vez de
+  só o texto). No iPhone/Safari continua valendo Compartilhar →
+  "Adicionar à Tela de Início". Depois de instalado, o app abre a
+  Início e rola até o card de permissões, para permitir câmera e
+  microfone.
+
 ## Auth gate — sem login, só a tela de login (corrigido 08/12/2026)
 
 Antes, a barra inferior aparecia mesmo sem login. Corrigido:
@@ -56,10 +100,10 @@ Antes, a barra inferior aparecia mesmo sem login. Corrigido:
 - No cadastro, você escolhe um **@ único** — ex.: `@leo`.
   Só letras, números, ponto, traço e `_`, de 3 a 20 caracteres.
   Se o @ já estiver em uso aqui, o app pede outro.
-- Dá para entrar com **e-mail ou com @** (ex.: `@leo`).
-  No primeiro login em um aparelho novo, use o e-mail — depois o @
-  passa a funcionar ali também (o Supabase Auth só entra com e-mail,
-  e o e-mail de ninguém é exposto pelo banco).
+- Dá para entrar com **e-mail ou com @** (ex.: `@leo`) — **em qualquer
+  aparelho**, pela função `email_for_handle` no Supabase (veja a seção
+  "Login — corrigido" acima). Sem rodar o SQL novo, o @ num aparelho
+  novo cai para o mapa local do aparelho.
 - Em **Início** e em **Chamada** há "Buscar por @": digite o @,
   veja o cartão da pessoa (nome + @) e toque em **"Ligar / conversar"**
   — o app abre a tela de Chamada com uma sala já criada para vocês
@@ -99,7 +143,17 @@ Antes, a barra inferior aparecia mesmo sem login. Corrigido:
   https://support.apple.com/pt-br/guide/iphone/iph5c3f5b77b/ios
 - **Desenhar junto:** canvas local; traços também vão pela conexão de dados
   da chamada, quando disponível.
-- **Afazeres do dia e Fotos:** salvos no aparelho (localStorage).
+- **Afazeres do dia e Fotos:** quando você está logado na nuvem, sincronizam
+  com o Supabase (tabelas `tasks` e `photos`) e valem nos dois aparelhos;
+  sem conexão, ficam salvos no aparelho (localStorage) e sincronizam
+  quando a internet voltar. Fotos pequenas (até ~1 MB) sincronizam;
+  fotos maiores ficam só no aparelho (o envio para o Storage vem depois).
+- **Permissões:** card na Início, só depois do login, para permitir
+  câmera, microfone e notificações, com o estado de cada uma.
+- **Instalar como PWA:** botão "Instalar o app" quando o navegador
+  oferece (`beforeinstallprompt`); no iPhone, Compartilhar →
+  "Adicionar à Tela de Início". Depois de instalar, o app leva você
+  ao card de permissões.
 - **Paçoca (só durante a chamada):** assistente por voz (Web Speech API,
   pt-BR, quando o navegador permitir) e por texto, num painel lateral dentro
   da tela de chamada. Comandos, por exemplo:
@@ -143,7 +197,8 @@ Antes, a barra inferior aparecia mesmo sem login. Corrigido:
   as duas pessoas precisam ligar a opção no próprio aparelho.
 - A conta (nome, @, e-mail) fica no Supabase (projeto em São Paulo);
   a senha fica no Supabase Auth e nunca é guardada no aparelho.
-  Fotos e tarefas continuam no aparelho (localStorage) nesta versão.
+  Tarefas e fotos sincronizam com o Supabase quando você está logado
+  na nuvem; sem conexão, ficam no aparelho (localStorage) até voltar.
 
 ## Como instalar como PWA (iPhone)
 
@@ -189,8 +244,13 @@ service worker, do manifesto e da câmera/microfone (que exigem contexto seguro)
   `e-mail`). É ela que faz a **busca por @ funcionar entre
   aparelhos**.
 - Tabelas **`tasks`**, **`photos`** e **`rooms`** já criadas e
-  prontas — tarefas e fotos ainda são locais nesta versão e passam
-  a sincronizar numa próxima etapa.
+  prontas — **tarefas e fotos já sincronizam** com o app quando você
+  está logado na nuvem (veja "Afazeres do dia e Fotos" acima).
+- **Função `email_for_handle(p_handle)`** — resolve um @ exato para
+  o e-mail da conta, só para o login por @ funcionar em qualquer
+  aparelho. `security definer`, devolve só o e-mail, mais nada.
+  **Rode o `supabase.sql` de novo no SQL Editor para criar a função**
+  (o arquivo só cria o que falta, não apaga as tabelas).
 - **Row Level Security (RLS) ligado** em todas as tabelas: quem
   está logado lê perfis; cada um só cria/edita as próprias linhas.
   Anônimos só leem `@` e nome (sem e-mail) — o suficiente para
@@ -230,9 +290,8 @@ continuam entrando mesmo com o banco no ar.
 
 ## O que ainda precisa de backend real para ir ao ar de verdade
 
-- Sincronização de tarefas e fotos entre os dois aparelhos (as
-  tabelas `tasks` e `photos` já existem no Supabase; falta ligar
-  o app nelas — e fotos no Storage).
+- Fotos no Supabase Storage (hoje fotos pequenas sincronizam como
+  metadado; fotos grandes ficam só no aparelho).
 - Sincronização ao vivo de desenho / assistir junto entre aparelhos
   diferentes (hoje funciona via PeerJS quando conectados, e via
   BroadcastChannel entre abas do mesmo aparelho).
@@ -245,15 +304,20 @@ continuam entrando mesmo com o banco no ar.
 - `index.html` — telas (auth, home, chamada, assistir junto, desenhar,
   tarefas, fotos, Paçoca) + busca por @ em Início e em Chamada
   + script do Supabase (`supabase-js` via CDN)
-- `app.js` — **Supabase Auth + busca por @ na tabela `profiles`**,
-  fallback local, **auth gate**, PeerJS, YouTube, desenho, tarefas,
-  fotos, Paçoca (local + OpenRouter), temas de cinema, privacidade
+- `app.js` — **Supabase Auth + login por @ em qualquer aparelho
+  (RPC `email_for_handle`)**, busca por @ na tabela `profiles`,
+  fallback local, **auth gate**, **permissões (câmera/mic/notificações)**,
+  **PWA install (`beforeinstallprompt`)**, **tarefas e fotos
+  sincronizando com o Supabase**, PeerJS, YouTube, desenho, Paçoca
+  (local + OpenRouter), temas de cinema, privacidade
 - `supabase.sql` — tabelas `profiles` / `tasks` / `photos` / `rooms`
-  com RLS e políticas — rodar **uma vez** em Supabase Dashboard >
-  SQL Editor (ver "Banco de dados — Supabase" acima)
+  com RLS e políticas **+ função `email_for_handle`** — rodar **de
+  novo** em Supabase Dashboard > SQL Editor para criar a função
+  (ver "Banco de dados — Supabase" acima)
 - `styles.css` — visual mobile-first iPhone (cinza escuro / cinza claro /
   azul escuro, topo + abas inferiores, sem barra lateral) + temas de
   cinema + painel da Paçoca dentro da chamada + cartão de perfil da busca por @
+  + **abas de auth (Criar conta / Já tenho conta) + card de permissões**
 - `manifest.json`, `sw.js`, `icon-192.png`, `icon-512.png`,
   `apple-touch-icon.png` — PWA
 - `render.yaml` — deploy gratuito no Render (site estático)

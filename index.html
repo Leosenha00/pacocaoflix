@@ -42,17 +42,24 @@
               <h1>Paçocaflix</h1>
               <p class="small">Chamadas de vídeo e áudio, assistir junto, desenhar junto, afazeres do dia e fotos — em um só lugar.</p>
               <h2 id="authTitle">Crie sua primeira conta</h2>
+              <div class="auth-toggle" role="tablist" aria-label="Criar conta ou entrar">
+                <button class="auth-tab active" id="authTabSignup" type="button">Criar conta</button>
+                <button class="auth-tab" id="authTabLogin" type="button">Já tenho conta</button>
+              </div>
               <p class="small">Sua conta fica na <b>nuvem (Supabase, gratuito)</b>: vale nos dois aparelhos, e a busca por @ encontra a outra pessoa de qualquer lugar. A senha fica no Supabase, nunca no aparelho. Se o banco estiver fora do ar, o app cai para o modo local neste aparelho — veja o README.</p>
               <div class="notice">Conta na nuvem (Supabase). Nunca use aqui uma senha que você usa em outro lugar.</div>
+              <div id="authSignupFields">
               <label for="authName">Seu nome</label>
               <input id="authName" type="text" placeholder="Ex.: Leonardo" autocomplete="name">
               <label for="authHandle">Seu @ (arroba) — único</label>
               <input id="authHandle" type="text" placeholder="@leo" autocomplete="username">
               <p class="small">É com esse @ que a outra pessoa vai te achar em “Buscar por @”. Só letras, números, ponto, traço e _, de 3 a 20 caracteres.</p>
-              <label for="authEmail">E-mail (ou @ para entrar)</label>
-              <input id="authEmail" type="email" placeholder="voce@exemplo.com" autocomplete="email">
+              </div>
+              <label for="authEmail">E-mail ou @</label>
+              <input id="authEmail" type="text" placeholder="voce@exemplo.com ou @leo" autocomplete="username" inputmode="email">
+              <p class="small" id="authEmailHint">Para entrar, digite seu e-mail ou o seu @ — os dois funcionam, em qualquer aparelho.</p>
               <label for="authPass">Senha</label>
-              <input id="authPass" type="password" placeholder="Crie uma senha só para testar aqui" autocomplete="new-password">
+              <input id="authPass" type="password" placeholder="Sua senha do Paçocaflix" autocomplete="current-password">
               <div class="row" style="margin-top:16px">
                 <button class="btn" id="btnCreate" type="button">Criar minha conta</button>
                 <button class="btn ghost" id="btnLogin" type="button">Já tenho conta — fazer login</button>
@@ -102,7 +109,30 @@
             <h3>Instalar no iPhone</h3>
             <p class="small">No Safari: toque em Compartilhar → <b>“Adicionar à Tela de Início”</b>. O Paçocaflix abre em tela cheia, como um aplicativo, sem anúncio.</p>
             <p class="status" id="installStatus">Verificando instalação…</p>
-            <button class="btn small" id="btnInstall" type="button">Como instalar (PWA)</button>
+            <button class="btn small" id="btnInstall" type="button">Instalar o app</button>
+          </div>
+          <div class="card" id="permCard">
+            <h3>Permissões do app</h3>
+            <p class="small">Para ligar, ver e ouvir a outra pessoa, o Paçocaflix precisa da sua câmera e do seu microfone. As notificações avisam quando a outra pessoa ligar. Nada é ligado sem você pedir — você permite aqui, um por um, e pode mudar depois nas configurações do iPhone.</p>
+            <div class="perm-row">
+              <span class="perm-info"><b>Câmera</b><span>Para a outra pessoa te ver na chamada.</span></span>
+              <span class="perm-pill" id="permCameraStatus">Não pedido</span>
+              <button class="btn small" id="btnPermCamera" type="button">Permitir câmera</button>
+            </div>
+            <div class="perm-row">
+              <span class="perm-info"><b>Microfone</b><span>Para a outra pessoa te ouvir na chamada.</span></span>
+              <span class="perm-pill" id="permMicStatus">Não pedido</span>
+              <button class="btn small" id="btnPermMic" type="button">Permitir microfone</button>
+            </div>
+            <div class="perm-row">
+              <span class="perm-info"><b>Notificações</b><span>Para avisar quando a outra pessoa ligar.</span></span>
+              <span class="perm-pill" id="permNotifyStatus">Não pedido</span>
+              <button class="btn small" id="btnPermNotify" type="button">Permitir notificações</button>
+            </div>
+            <div class="row" style="margin-top:12px">
+              <button class="btn" id="btnPermAll" type="button">Permitir tudo</button>
+            </div>
+            <p class="status" id="permStatus">Se você negar uma permissão, o iPhone só deixa pedir de novo nas Configurações → Paçocaflix.</p>
           </div>
           <div class="card">
             <h3>Sobre Netflix e Disney+</h3>
@@ -267,7 +297,8 @@
           <button class="btn ghost small" data-go="home" type="button">Voltar</button>
           <div class="card">
             <h2>Afazeres do dia</h2>
-            <p class="small">A lista fica salva no aparelho (localStorage) nesta versão. A tabela de tarefas já existe no Supabase e a sincronização entre os dois vem na próxima etapa — veja o README.</p>
+            <p class="small">A lista é sua e da outra pessoa: quando você está logado na nuvem, ela sincroniza entre os dois aparelhos. Sem internet, ela fica salva neste aparelho e sincroniza quando voltar.</p>
+            <p class="status" id="tasksSyncStatus">Carregando afazeres…</p>
             <div class="row">
               <input id="taskInput" type="text" placeholder="Ex.: assistir um filme juntos às 21h">
               <button class="btn" id="btnAddTask" type="button">Adicionar</button>
@@ -280,7 +311,8 @@
           <button class="btn ghost small" data-go="home" type="button">Voltar</button>
           <div class="card">
             <h2>Fotos</h2>
-            <p class="small">Adicione fotos de vocês — elas ficam no aparelho, na tela inicial do app. Nesta versão não há envio para servidor nenhum.</p>
+            <p class="small">Adicione fotos de vocês — elas aparecem na tela inicial do app. Quando você está logado na nuvem, as fotos sincronizam entre os dois aparelhos; sem internet, ficam neste aparelho.</p>
+            <p class="status" id="photosSyncStatus">Carregando fotos…</p>
             <label for="photoInput">Adicionar foto</label>
             <input id="photoInput" type="file" accept="image/*">
             <div class="photos" id="photoGrid" style="margin-top:14px">
