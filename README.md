@@ -57,22 +57,27 @@ Antes, a barra inferior aparecia mesmo sem login. Corrigido:
   Só letras, números, ponto, traço e `_`, de 3 a 20 caracteres.
   Se o @ já estiver em uso aqui, o app pede outro.
 - Dá para entrar com **e-mail ou com @** (ex.: `@leo`).
+  No primeiro login em um aparelho novo, use o e-mail — depois o @
+  passa a funcionar ali também (o Supabase Auth só entra com e-mail,
+  e o e-mail de ninguém é exposto pelo banco).
 - Em **Início** e em **Chamada** há "Buscar por @": digite o @,
   veja o cartão da pessoa (nome + @) e toque em **"Ligar / conversar"**
   — o app abre a tela de Chamada com uma sala já criada para vocês
   dois (ex.: `pacocaflix-leo-maria`) e pede para iniciar a câmera e
   compartilhar o ID.
-- **Limite desta versão:** a busca só encontra contas criadas
-  **neste aparelho** (demonstração local, localStorage). Nenhum
-  usuário é inventado: só aparecem contas criadas aqui. Para buscar
-  entre aparelhos, é preciso o banco de dados gratuito (Supabase),
-  com uma tabela de perfis — ver "Próximo passo" abaixo.
+- **A busca consulta o banco na nuvem (Supabase, tabela `profiles`)**,
+  então encontra contas criadas em **qualquer aparelho**. Nenhum
+  usuário é inventado: só aparecem contas criadas no Paçocaflix.
+  Se o banco estiver fora do ar, a busca cai para as contas locais
+  deste aparelho.
 
 ## O que tem nesta primeira versão
 
-- **Auth (demonstração local):** "Crie sua primeira conta" / "Faça login",
-  agora com **@ único** e login por e-mail ou @.
-  Fica só no aparelho (localStorage). Nenhuma senha é enviada para lugar nenhum.
+- **Auth (Supabase, conta real):** "Crie sua primeira conta" /
+  "Faça login", com **@ único** e login por e-mail ou @. A conta
+  vale nos dois aparelhos e a senha fica no Supabase Auth — nunca
+  no aparelho. Se o banco estiver fora do ar, o app cai para a
+  demonstração local (só neste aparelho) até a conexão voltar.
   Não use aqui uma senha que você usa em outro lugar.
 - **Chamadas WebRTC (PeerJS, nuvem pública gratuita, sem chave):** vídeo/áudio,
   mic/câmera, compartilhar tela, só áudio, modo economia de bateria (480p).
@@ -136,7 +141,9 @@ Antes, a barra inferior aparecia mesmo sem login. Corrigido:
   nenhuma análise, nada enviado para fora.
 - A análise em segundo plano só acontece com o **consentimento dos dois**:
   as duas pessoas precisam ligar a opção no próprio aparelho.
-- Fotos, tarefas e conta de demonstração ficam no aparelho (localStorage).
+- A conta (nome, @, e-mail) fica no Supabase (projeto em São Paulo);
+  a senha fica no Supabase Auth e nunca é guardada no aparelho.
+  Fotos e tarefas continuam no aparelho (localStorage) nesta versão.
 
 ## Como instalar como PWA (iPhone)
 
@@ -164,20 +171,55 @@ service worker, do manifesto e da câmera/microfone (que exigem contexto seguro)
    e nenhum comando de build.
 3. Pronto: o site fica no ar com HTTPS, de graça.
 
-## Próximo passo — banco de dados gratuito (Supabase, plano free)
+## Banco de dados — Supabase (integrado 09/12/2026)
 
-Nesta versão não há backend: contas, tarefas e fotos são locais e não
-sincronizam entre os dois aparelhos. Para ir além, de graça:
+> O projeto Supabase **já existe** (plano gratuito, região São Paulo)
+> e o app **já usa** ele de verdade:
+> `https://pnfrcrrmkdcknuqjozxg.supabase.co`
+> O código carrega o `supabase-js` via CDN e usa a chave pública
+> **anon** (feita para ficar no código do site). Nunca há chave
+> secreta (`service_role`) no app.
 
-1. Crie um projeto no Supabase (plano gratuito).
-2. Use o **Supabase Auth** no lugar da auth local de demonstração
-   (nunca guarde senha real no localStorage).
-3. Crie tabelas `tasks`, `photos` (Storage), `sessions` e **`profiles`
-   (com `handle` único)** e sincronize tarefas, fotos, sessões e a
-   **busca por @ entre aparelhos** — com Row Level Security
-   para só o casal ver os dados.
-4. O Supabase gratuito também tem limites/cotas — confira o plano
-   antes de depender dele.
+### O que usa o Supabase hoje
+
+- **Supabase Auth** — cadastro e login com e-mail + senha. A senha
+  fica no Supabase Auth, nunca no aparelho.
+- **Tabela `profiles`** — um perfil por conta (`id` = usuário do
+  Auth, `handle` único de 3 a 20 caracteres, `display_name`,
+  `e-mail`). É ela que faz a **busca por @ funcionar entre
+  aparelhos**.
+- Tabelas **`tasks`**, **`photos`** e **`rooms`** já criadas e
+  prontas — tarefas e fotos ainda são locais nesta versão e passam
+  a sincronizar numa próxima etapa.
+- **Row Level Security (RLS) ligado** em todas as tabelas: quem
+  está logado lê perfis; cada um só cria/edita as próprias linhas.
+  Anônimos só leem `@` e nome (sem e-mail) — o suficiente para
+  verificar se um @ já existe no cadastro.
+
+### Passo único no painel do Supabase (fazer uma vez)
+
+1. Abra o projeto em https://supabase.com/dashboard/project/pnfrcrrmkdcknuqjozxg
+2. Vá em **SQL Editor → New query**, cole o conteúdo de
+   `supabase.sql` (que está neste repositório) e clique em **Run**.
+   Ele cria as tabelas, o RLS e as políticas — pode rodar de novo
+   sem duplicar nada.
+3. **Confirmação de e-mail (importante):** por padrão o Supabase
+   exige confirmar o e-mail antes do primeiro login. Para entrar
+   direto após criar a conta, desligue em **Authentication →
+   Providers → Email → Confirm email** (deixe OFF). Se preferir
+   manter ligado, o app avisa para confirmar o e-mail antes de
+   entrar.
+4. Pronto — não precisa de mais nada no painel. O app já aponta
+   para o projeto.
+
+### Se o banco cair
+
+O app detecta e cai para o **modo local** (demonstração com
+localStorage, só neste aparelho): dá para criar conta e entrar
+normalmente, e a busca por @ usa as contas locais. Quando o banco
+voltar, a conta na nuvem volta sozinha. Contas locais antigas
+continuam entrando mesmo com o banco no ar.
+
 
 ## Telegram login (futuro)
 
@@ -188,7 +230,9 @@ sincronizam entre os dois aparelhos. Para ir além, de graça:
 
 ## O que ainda precisa de backend real para ir ao ar de verdade
 
-- Contas reais e sincronização entre os dois aparelhos (Supabase, acima).
+- Sincronização de tarefas e fotos entre os dois aparelhos (as
+  tabelas `tasks` e `photos` já existem no Supabase; falta ligar
+  o app nelas — e fotos no Storage).
 - Sincronização ao vivo de desenho / assistir junto entre aparelhos
   diferentes (hoje funciona via PeerJS quando conectados, e via
   BroadcastChannel entre abas do mesmo aparelho).
@@ -200,9 +244,13 @@ sincronizam entre os dois aparelhos. Para ir além, de graça:
 
 - `index.html` — telas (auth, home, chamada, assistir junto, desenhar,
   tarefas, fotos, Paçoca) + busca por @ em Início e em Chamada
-- `app.js` — auth local com @ único, **auth gate**, busca por @,
-  PeerJS, YouTube, desenho, tarefas, fotos, Paçoca
-  (local + OpenRouter), temas de cinema, privacidade
+  + script do Supabase (`supabase-js` via CDN)
+- `app.js` — **Supabase Auth + busca por @ na tabela `profiles`**,
+  fallback local, **auth gate**, PeerJS, YouTube, desenho, tarefas,
+  fotos, Paçoca (local + OpenRouter), temas de cinema, privacidade
+- `supabase.sql` — tabelas `profiles` / `tasks` / `photos` / `rooms`
+  com RLS e políticas — rodar **uma vez** em Supabase Dashboard >
+  SQL Editor (ver "Banco de dados — Supabase" acima)
 - `styles.css` — visual mobile-first iPhone (cinza escuro / cinza claro /
   azul escuro, topo + abas inferiores, sem barra lateral) + temas de
   cinema + painel da Paçoca dentro da chamada + cartão de perfil da busca por @

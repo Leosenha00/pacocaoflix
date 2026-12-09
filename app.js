@@ -1,7 +1,8 @@
 /* Paçocaflix — v1
-   Auth local de demonstração, chamadas WebRTC (PeerJS),
+   Auth real com Supabase (gratuito, São Paulo) + fallback local de
+   demonstração quando o banco está fora do ar, chamadas WebRTC (PeerJS),
    assistir junto (YouTube público + modo manual Netflix/Disney+),
-   desenhar, tarefas e fotos — tudo local nesta versão.
+   desenhar, tarefas e fotos.
    Sem torrent, sem pirataria, sem burlar DRM ou YouTube Premium. */
 (function () {
   'use strict';
@@ -10,6 +11,113 @@
     get(k, d) { try { const v = localStorage.getItem(k); return v ? JSON.parse(v) : d; } catch (e) { return d; } },
     set(k, v) { try { localStorage.setItem(k, JSON.stringify(v)); } catch (e) { /* armazenamento cheio */ } }
   };
+
+  /* ---------- Supabase (banco gratuito, São Paulo) ---------- */
+  // Chave pública "anon": pode ficar no código do site, é feita para isso.
+  // NUNCA coloque aqui a chave service_role (ela é secreta).
+  const SUPABASE_URL = 'https://pnfrcrrmkdcknuqjozxg.supabase.co';
+  const SUPABASE_ANON_KEY = 'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6InBuZnJjcnJta2Rja251cWpvenhnIiwicm9sZSI6ImFub24iLCJpYXQiOjE3OTY3ODEzNDIsImV4cCI6MjExMjM1NzM0Mn0.5TE2uTR7mqfRLOym_Sd9E-d6uL3iu7NwUg0oUUcs6dE';
+  let sb = null;       // cliente Supabase, null quando fora do ar / sem CDN
+  let sbReady = false; // true quando o Supabase respondeu
+  let sbInitDone = false;
+  let sbUser = null;   // usuário do Supabase Auth (quando logado na nuvem)
+
+  function updateAuthMode() {
+    const el = $('authMode'); if (!el) return;
+    if (!sbInitDone) { el.textContent = 'Conectando ao banco de dados…'; return; }
+    el.textContent = sbReady
+      ? 'Conta na nuvem (Supabase): funciona entre aparelhos. Sua senha fica no Supabase, nunca no aparelho.'
+      : 'Sem conexão com o banco agora — modo local neste aparelho. Quando a internet voltar, a conta na nuvem volta.';
+  }
+  async function initSupabase() {
+    if (!window.supabase || !window.supabase.createClient) { sbInitDone = true; updateAuthMode(); return false; }
+    try {
+      sb = window.supabase.createClient(SUPABASE_URL, SUPABASE_ANON_KEY, {
+        auth: { persistSession: true, autoRefreshToken: true }
+      });
+      const { data, error } = await sb.auth.getSession();
+      if (error) throw error;
+      sbReady = true;
+      sbInitDone = true;
+      sb.auth.onAuthStateChange((_event, session) => {
+        if (session && session.user) applySupabaseSession(session);
+        else sbUser = null;
+      });
+      if (data && data.session) {
+        await applySupabaseSession(data.session);
+      } else if (sessionUser && sessionUser.supabase) {
+        // A sessão da nuvem expirou ou foi revogada: volta para a tela de login.
+        sessionUser = null;
+        store.set('pacocaflix_session', null);
+        refreshUser();
+      }
+      updateAuthMode();
+      return true;
+    } catch (e) {
+      sb = null; sbReady = false; sbInitDone = true; updateAuthMode();
+      return false;
+    }
+  }
+  // Lê o perfil (id, @, nome) da tabela profiles.
+  async function fetchSupabaseProfile(userId) {
+    try {
+      const { data, error } = await sb.from('profiles').select('id,handle,display_name,email').eq('id', userId).maybeSingle();
+      if (error) return null;
+      return data || null;
+    } catch (e) { return null; }
+  }
+  async function supabaseHandleTaken(handle) {
+    try {
+      const { data } = await sb.from('profiles').select('handle').eq('handle', normalizeHandle(handle)).maybeSingle();
+      return !!data;
+    } catch (e) { return false; }
+  }
+  // Cria/atualiza a linha do usuário em profiles. Com @ preferido, devolve
+  // null se o @ já estiver em uso. Sem @ preferido, deriva um do e-mail.
+  async function ensureSupabaseProfile(user, preferredHandle, displayName) {
+    let handle = preferredHandle ? normalizeHandle(preferredHandle) : null;
+    if (!handle) {
+      const base = normalizeHandle((user.email || '').split('@')[0] || 'user').slice(0, 16) || 'user';
+      handle = base;
+      let i = 2;
+      while (await supabaseHandleTaken(handle)) handle = base.slice(0, 14) + i++;
+    }
+    try {
+      const { error } = await sb.from('profiles').upsert(
+        { id: user.id, handle, display_name: displayName || null, email: user.email },
+        { onConflict: 'id' });
+      if (error) return null;
+      return handle;
+    } catch (e) { return null; }
+  }
+  // Mapa @ -> e-mail guardado NESTE aparelho, para o login por @ funcionar
+  // aqui depois do primeiro login por e-mail. O Supabase Auth só entra
+  // com e-mail, e o e-mail de outro usuário nunca é exposto pelo banco.
+  function mapHandleToEmail(handle, email) {
+    const m = store.get('pacocaflix_handle_emails', {});
+    m[normalizeHandle(handle)] = (email || '').toLowerCase();
+    store.set('pacocaflix_handle_emails', m);
+  }
+  function emailForHandle(handle) {
+    const m = store.get('pacocaflix_handle_emails', {});
+    return m[normalizeHandle(handle)] || null;
+  }
+  async function applySupabaseSession(session) {
+    sbUser = session.user;
+    const prof = await fetchSupabaseProfile(sbUser.id);
+    let handle = prof && prof.handle;
+    const name = (prof && prof.display_name)
+      || (sbUser.user_metadata && (sbUser.user_metadata.display_name || sbUser.user_metadata.handle))
+      || (sbUser.email || '').split('@')[0] || 'você';
+    if (!handle) {
+      handle = await ensureSupabaseProfile(sbUser, (sbUser.user_metadata && sbUser.user_metadata.handle) || null, name)
+        || normalizeHandle((sbUser.email || '').split('@')[0]) || 'user';
+    }
+    if (handle) mapHandleToEmail(handle, sbUser.email);
+    sessionUser = { name, handle, email: sbUser.email, supabase: true };
+    store.set('pacocaflix_session', sessionUser);
+    refreshUser();
+  }
 
   /* ---------- Navegação ---------- */
   const screens = ['auth', 'home', 'call', 'watch', 'draw', 'tasks', 'photos']; // Paçoca só existe dentro da chamada
@@ -36,10 +144,12 @@
     if (go) show(go.dataset.go);
   });
 
-  /* ---------- Auth local (demonstração) ---------- */
-  // Nenhuma senha sai do aparelho. Não é autenticação real.
-  // Próximo passo: Supabase Auth gratuito — ver README.
-  function currentUser() { return store.get('pacocaflix_session', null); }
+  /* ---------- Auth: Supabase (conta real) + fallback local ---------- */
+  // Sessão atual: conta da nuvem (Supabase) quando logado nela, senão a
+  // conta local de demonstração (só neste aparelho, quando o banco cai).
+  // A senha real nunca fica no aparelho: só o Supabase Auth a conhece.
+  let sessionUser = store.get('pacocaflix_session', null);
+  function currentUser() { return sessionUser; }
   /* ---------- @ (arroba) ---------- */
   function normalizeHandle(v) {
     return (v || '').trim().replace(/^@/, '').toLowerCase().replace(/[^a-z0-9._-]/g, '');
@@ -65,14 +175,14 @@
   }
   function refreshUser() {
     let u = currentUser();
-    if (u) {
-      // Se a conta guardada ainda não tem @, cria um a partir do e-mail
+    if (u && !u.supabase) {
+      // Conta local: se ainda não tem @, cria um a partir do e-mail
       // (sem apagar a senha guardada) e atualiza a sessão com ele.
       const users = allUsers();
       const stored = users[u.email];
       if (stored) {
         const h = ensureHandle(stored);
-        if (u.handle !== h) { u = { name: stored.name, email: stored.email, handle: h }; store.set('pacocaflix_session', u); }
+        if (u.handle !== h) { u = { name: stored.name, email: stored.email, handle: h }; sessionUser = u; store.set('pacocaflix_session', u); }
       }
     }
     $('whoami').textContent = u ? (u.name + (u.handle ? ' @' + u.handle : '')) : '—';
@@ -80,56 +190,148 @@
     $('helloName').textContent = u ? u.name : 'você';
     const hh = $('helloHandle'); if (hh) hh.textContent = u && u.handle ? '@' + u.handle : '—';
     $('btnLogout').style.display = u ? '' : 'none';
+    updateAuthMode();
     if (u) show('home'); else show('auth');
   }
   function hashDemo(s) { // só para não guardar a senha em texto puro no demo local
     let h = 0; for (let i = 0; i < s.length; i++) { h = (h * 31 + s.charCodeAt(i)) >>> 0; }
     return 'demo-' + h.toString(16);
   }
-  $('btnCreate').addEventListener('click', () => {
+  // Login local de demonstração (só neste aparelho). Devolve true se entrou.
+  function tryLocalLogin(raw, pass) {
+    const users = store.get('pacocaflix_users', {});
+    const u = users[raw] || findUserByHandle(raw);
+    if (!u || u.pass !== hashDemo(pass)) return false;
+    ensureHandle(u);
+    sessionUser = { name: u.name, handle: u.handle, email: u.email };
+    store.set('pacocaflix_session', sessionUser);
+    refreshUser();
+    return true;
+  }
+  $('btnCreate').addEventListener('click', async () => {
     const name = $('authName').value.trim();
     const handle = normalizeHandle($('authHandle').value);
     const email = ($('authEmail').value.trim() || '').toLowerCase();
     const pass = $('authPass').value;
-    if (!name || !email || pass.length < 4) { $('authMsg').textContent = 'Preencha nome, e-mail e uma senha com 4 letras ou mais (só para testar aqui).'; return; }
+    if (!name || !email || pass.length < 4) { $('authMsg').textContent = 'Preencha nome, e-mail e uma senha com 4 letras ou mais.'; return; }
     if (!isValidHandle(handle)) { $('authMsg').textContent = 'Escolha um @ válido: só letras, números, ponto, traço e _, de 3 a 20 caracteres — ex.: @leo'; return; }
+    if (sbReady) {
+      // Conta real na nuvem (Supabase Auth + linha em profiles).
+      $('authMsg').textContent = 'Criando sua conta…';
+      if (await supabaseHandleTaken(handle)) { $('authMsg').textContent = 'Esse @ já está em uso — escolha outro @.'; return; }
+      try {
+        const { data, error } = await sb.auth.signUp({
+          email, password: pass,
+          options: { data: { handle, display_name: name } }
+        });
+        if (error) {
+          $('authMsg').textContent = /already registered|already exists|already been registered/i.test(error.message || '')
+            ? 'Essa conta já existe — use “Já tenho conta — fazer login”.'
+            : 'Não consegui criar a conta: ' + (error.message || error);
+          return;
+        }
+        const user = data && data.user;
+        if (user) {
+          const h = await ensureSupabaseProfile(user, handle, name);
+          if (!h) { $('authMsg').textContent = 'Esse @ já está em uso — escolha outro @.'; return; }
+        }
+        if (data && data.session) {
+          await applySupabaseSession(data.session);
+          $('authMsg').textContent = 'Conta criada na nuvem. Bem-vindo(a), ' + name + ' @' + handle;
+        } else {
+          // Confirmação de e-mail ligada no Supabase: sem sessão até confirmar.
+          $('authMsg').textContent = 'Conta criada! Confirme seu e-mail (olhe sua caixa de entrada) e depois faça login. Para entrar direto sem confirmar, desligue a confirmação em Supabase > Authentication > Providers > Email — veja o README.';
+        }
+      } catch (e) {
+        $('authMsg').textContent = 'Não consegui falar com o banco agora — tente de novo.';
+      }
+      return;
+    }
+    // Sem Supabase: demonstração local (só neste aparelho).
     const users = store.get('pacocaflix_users', {});
     if (users[email]) { $('authMsg').textContent = 'Essa conta já existe aqui — use “Já tenho conta — fazer login”.'; return; }
     if (findUserByHandle(handle)) { $('authMsg').textContent = 'Esse @ já está em uso aqui — escolha outro @.'; return; }
     users[email] = { name, handle, email, pass: hashDemo(pass), createdAt: new Date().toISOString() };
     store.set('pacocaflix_users', users);
-    store.set('pacocaflix_session', { name, handle, email });
-    $('authMsg').textContent = 'Conta criada (demonstração local). Bem-vindo(a), ' + name + ' @' + handle;
+    sessionUser = { name, handle, email };
+    store.set('pacocaflix_session', sessionUser);
+    $('authMsg').textContent = 'Conta criada (demonstração local, sem conexão com o banco). Bem-vindo(a), ' + name + ' @' + handle;
     refreshUser();
   });
-  $('btnLogin').addEventListener('click', () => {
+  $('btnLogin').addEventListener('click', async () => {
     const raw = ($('authEmail').value.trim() || '').toLowerCase();
     const pass = $('authPass').value;
-    const users = store.get('pacocaflix_users', {});
-    // Login por e-mail OU por @ (ex.: @leo).
-    const u = users[raw] || findUserByHandle(raw);
-    if (!u || u.pass !== hashDemo(pass)) { $('authMsg').textContent = 'E-mail/@ ou senha não conferem nesta demonstração local.'; return; }
-    ensureHandle(u);
-    store.set('pacocaflix_session', { name: u.name, handle: u.handle, email: u.email });
+    if (!raw || pass.length < 4) { $('authMsg').textContent = 'Digite seu e-mail/@ e a senha.'; return; }
+    const looksLikeHandle = raw.startsWith('@') || !raw.includes('@');
+    if (sbReady) {
+      let email = raw;
+      if (looksLikeHandle) {
+        // O Supabase Auth só entra com e-mail; o @ vira e-mail pelo mapa
+        // guardado neste aparelho no primeiro login por e-mail.
+        email = emailForHandle(raw);
+        if (!email) {
+          if (tryLocalLogin(raw, pass)) return; // conta local antiga deste aparelho
+          $('authMsg').textContent = 'Não achei esse @ neste aparelho. Entre com seu e-mail desta vez — depois o @ funciona aqui também.';
+          return;
+        }
+      }
+      $('authMsg').textContent = 'Entrando…';
+      try {
+        const { data, error } = await sb.auth.signInWithPassword({ email, password: pass });
+        if (error) {
+          if (tryLocalLogin(raw, pass)) return; // conta local antiga deste aparelho
+          $('authMsg').textContent = 'E-mail/@ ou senha não conferem.';
+          return;
+        }
+        if (data && data.session) { await applySupabaseSession(data.session); $('authMsg').textContent = ''; }
+        else $('authMsg').textContent = 'Login feito, mas sem sessão — tente de novo.';
+      } catch (e) {
+        if (tryLocalLogin(raw, pass)) return;
+        $('authMsg').textContent = 'Não consegui falar com o banco agora — tente de novo.';
+      }
+      return;
+    }
+    // Sem Supabase: demonstração local (só neste aparelho).
+    if (!tryLocalLogin(raw, pass)) $('authMsg').textContent = 'E-mail/@ ou senha não conferem nesta demonstração local.';
+  });
+  $('btnLogout').addEventListener('click', async () => {
+    if (sbReady && sb) { try { await sb.auth.signOut(); } catch (e) {} }
+    sbUser = null;
+    sessionUser = null;
+    store.set('pacocaflix_session', null);
     refreshUser();
   });
-  $('btnLogout').addEventListener('click', () => { store.set('pacocaflix_session', null); refreshUser(); });
   $('btnTelegram').addEventListener('click', () => {
     alert('Login com Telegram: placeholder nesta versão.\n\nPara implementar de verdade, crie um bot no @BotFather, use o Telegram Login Widget e verifique o hash no servidor (Supabase Edge Function, por exemplo). Não cole token de bot no código do site. Veja o README.');
   });
 
   /* ---------- Buscar por @ ---------- */
-  // Só aparecem contas criadas NESTE aparelho (demonstração local).
-  // Nenhum usuário é inventado. Para buscar entre aparelhos, é preciso
-  // o banco de dados gratuito (Supabase) — veja o README.
-  function renderSearch(resultsId, query) {
+  // Primeiro no Supabase (tabela profiles): encontra contas criadas em
+  // qualquer aparelho. Depois nas contas locais deste aparelho (fallback
+  // quando o banco está fora do ar ou para contas da demonstração local).
+  // Nenhum usuário é inventado: só aparecem contas criadas no Paçocaflix.
+  async function renderSearch(resultsId, query) {
     const el = $(resultsId); if (!el) return;
     const q = normalizeHandle(query);
     if (!q) { el.innerHTML = '<p class="small">Digite um @ para buscar — ex.: @leo</p>'; return; }
+    el.innerHTML = '<p class="small">Buscando…</p>';
     const me = currentUser();
-    const matches = Object.values(allUsers()).filter((u) => normalizeHandle(u.handle || '').includes(q));
+    const byHandle = new Map();
+    const add = (u) => {
+      const h = normalizeHandle(u.handle || '');
+      if (h && h.includes(q) && !byHandle.has(h)) byHandle.set(h, u);
+    };
+    if (sbReady && sb) {
+      try {
+        const { data, error } = await sb.from('profiles')
+          .select('id,handle,display_name').ilike('handle', '%' + q + '%').limit(10);
+        if (!error && data) data.forEach((p) => add({ name: p.display_name || p.handle, handle: p.handle }));
+      } catch (e) { /* cai para o local abaixo */ }
+    }
+    Object.values(allUsers()).forEach(add);
+    const matches = Array.from(byHandle.values());
     if (!matches.length) {
-      el.innerHTML = '<p class="small">Ninguém com esse @ aqui neste aparelho ainda. A outra pessoa precisa criar a conta dela <b>neste mesmo aparelho</b> nesta versão de demonstração. Com o banco de dados gratuito (Supabase), a busca passa a funcionar entre aparelhos — veja o README.</p>';
+      el.innerHTML = '<p class="small">Ninguém com esse @ ainda. A outra pessoa precisa criar a conta dela no Paçocaflix — aí ela aparece aqui, de qualquer aparelho.</p>';
       return;
     }
     el.innerHTML = '';
@@ -162,7 +364,7 @@
     $('peerStatus').textContent = 'Sala criada para conversar com @' + u.handle + ' (' + u.name + '). Inicie sua câmera e compartilhe seu ID com a outra pessoa para ela entrar na mesma sala.';
   }
   function wireSearch(inputId, btnId, resultsId) {
-    const run = () => renderSearch(resultsId, $(inputId).value);
+    const run = () => { renderSearch(resultsId, $(inputId).value).catch(() => {}); };
     $(btnId).addEventListener('click', run);
     $(inputId).addEventListener('keydown', (e) => { if (e.key === 'Enter') run(); });
   }
@@ -709,4 +911,7 @@
   renderTasks();
   renderPhotos();
   refreshUser();
+  // Liga o Supabase em segundo plano: se responder e houver sessão na
+  // nuvem, ela vira a sessão atual; se não responder, fica o modo local.
+  initSupabase().catch(() => {});
 })();

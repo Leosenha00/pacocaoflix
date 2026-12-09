@@ -14,6 +14,7 @@
   <link rel="stylesheet" href="styles.css">
   <script src="https://unpkg.com/peerjs@1.5.4/dist/peerjs.min.js"></script>
   <script src="https://www.youtube.com/iframe_api"></script>
+  <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
 </head>
 <body class="logged-out">
   <div class="app">
@@ -41,8 +42,8 @@
               <h1>Paçocaflix</h1>
               <p class="small">Chamadas de vídeo e áudio, assistir junto, desenhar junto, afazeres do dia e fotos — em um só lugar.</p>
               <h2 id="authTitle">Crie sua primeira conta</h2>
-              <p class="small">Nesta primeira versão a conta é uma <b>demonstração local</b>: ela fica só no seu aparelho (localStorage) e nenhuma senha é enviada para lugar nenhum. Para contas reais, o próximo passo é o Supabase gratuito — veja o README.</p>
-              <div class="notice">Demonstração local — não use aqui uma senha que você usa em outro lugar.</div>
+              <p class="small">Sua conta fica na <b>nuvem (Supabase, gratuito)</b>: vale nos dois aparelhos, e a busca por @ encontra a outra pessoa de qualquer lugar. A senha fica no Supabase, nunca no aparelho. Se o banco estiver fora do ar, o app cai para o modo local neste aparelho — veja o README.</p>
+              <div class="notice">Conta na nuvem (Supabase). Nunca use aqui uma senha que você usa em outro lugar.</div>
               <label for="authName">Seu nome</label>
               <input id="authName" type="text" placeholder="Ex.: Leonardo" autocomplete="name">
               <label for="authHandle">Seu @ (arroba) — único</label>
@@ -50,13 +51,14 @@
               <p class="small">É com esse @ que a outra pessoa vai te achar em “Buscar por @”. Só letras, números, ponto, traço e _, de 3 a 20 caracteres.</p>
               <label for="authEmail">E-mail (ou @ para entrar)</label>
               <input id="authEmail" type="email" placeholder="voce@exemplo.com" autocomplete="email">
-              <label for="authPass">Senha (demonstração local)</label>
+              <label for="authPass">Senha</label>
               <input id="authPass" type="password" placeholder="Crie uma senha só para testar aqui" autocomplete="new-password">
               <div class="row" style="margin-top:16px">
                 <button class="btn" id="btnCreate" type="button">Criar minha conta</button>
                 <button class="btn ghost" id="btnLogin" type="button">Já tenho conta — fazer login</button>
               </div>
               <p class="status" id="authMsg"></p>
+              <p class="small" id="authMode">Conectando ao banco de dados…</p>
             </div>
             <div class="card">
               <h3>Entrar com Telegram — em breve</h3>
@@ -88,7 +90,7 @@
           </div>
           <div class="card">
             <h3>Buscar por @</h3>
-            <p class="small">Digite o @ de quem também criou conta aqui — por exemplo, <b>@leo</b>. Nesta versão a busca funciona entre as contas criadas <b>neste aparelho</b> (demonstração local). Não inventamos outros usuários: só aparecem contas criadas aqui.</p>
+            <p class="small">Digite o @ de quem também criou conta aqui — por exemplo, <b>@leo</b>. A busca consulta o banco na nuvem (Supabase) e encontra contas criadas em <b>qualquer aparelho</b>. Não inventamos outros usuários: só aparecem contas criadas no Paçocaflix.</p>
             <label for="searchHandle">Buscar por @</label>
             <div class="row">
               <input id="searchHandle" type="text" placeholder="@leo" autocomplete="off">
@@ -129,7 +131,7 @@
           </div>
           <div class="card">
             <h3>Buscar por @ para ligar</h3>
-            <p class="small">Ache quem também criou conta neste aparelho e comece uma conversa / chamada com ela.</p>
+            <p class="small">Ache quem também criou conta no Paçocaflix (em qualquer aparelho) e comece uma conversa / chamada com ela.</p>
             <label for="searchHandleCall">Buscar por @</label>
             <div class="row">
               <input id="searchHandleCall" type="text" placeholder="@leo" autocomplete="off">
@@ -265,7 +267,7 @@
           <button class="btn ghost small" data-go="home" type="button">Voltar</button>
           <div class="card">
             <h2>Afazeres do dia</h2>
-            <p class="small">A lista fica salva no aparelho (localStorage) nesta versão. Com o banco de dados gratuito (Supabase), ela passa a sincronizar entre os dois — veja o README.</p>
+            <p class="small">A lista fica salva no aparelho (localStorage) nesta versão. A tabela de tarefas já existe no Supabase e a sincronização entre os dois vem na próxima etapa — veja o README.</p>
             <div class="row">
               <input id="taskInput" type="text" placeholder="Ex.: assistir um filme juntos às 21h">
               <button class="btn" id="btnAddTask" type="button">Adicionar</button>
