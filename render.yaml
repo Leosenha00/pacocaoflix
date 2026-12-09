@@ -1,0 +1,10 @@
+# Paçocaflix — site estático gratuito no Render
+# Confirmar os campos no painel do Render na hora do deploy.
+# Plano gratuito (Static Site). Sem servidor, sem banco de dados
+# nesta primeira versão — os dados ficam no aparelho (localStorage).
+services:
+  - type: web
+    name: pacocaflix
+    env: static
+    buildCommand: ""
+    staticPublishPath: .

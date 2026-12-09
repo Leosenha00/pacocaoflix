@@ -1,0 +1,712 @@
+/* Paçocaflix — v1
+   Auth local de demonstração, chamadas WebRTC (PeerJS),
+   assistir junto (YouTube público + modo manual Netflix/Disney+),
+   desenhar, tarefas e fotos — tudo local nesta versão.
+   Sem torrent, sem pirataria, sem burlar DRM ou YouTube Premium. */
+(function () {
+  'use strict';
+  const $ = (id) => document.getElementById(id);
+  const store = {
+    get(k, d) { try { const v = localStorage.getItem(k); return v ? JSON.parse(v) : d; } catch (e) { return d; } },
+    set(k, v) { try { localStorage.setItem(k, JSON.stringify(v)); } catch (e) { /* armazenamento cheio */ } }
+  };
+
+  /* ---------- Navegação ---------- */
+  const screens = ['auth', 'home', 'call', 'watch', 'draw', 'tasks', 'photos']; // Paçoca só existe dentro da chamada
+  function show(name) {
+    // Auth gate: sem login, só a tela de auth existe. Qualquer tentativa
+    // de abrir outra tela (aba, botão, link) cai de volta para a auth.
+    const loggedIn = !!currentUser();
+    if (!loggedIn) name = 'auth';
+    document.body.classList.toggle('logged-in', loggedIn);
+    document.body.classList.toggle('logged-out', !loggedIn);
+    screens.forEach((s) => {
+      const el = $('screen-' + s);
+      if (el) el.classList.toggle('active', s === name);
+    });
+    document.querySelectorAll('#homeTabs .tab').forEach((t) =>
+      t.classList.toggle('active', t.dataset.go === name));
+    // Bottom tab bar: keep the active tab in sync with the open screen.
+    document.querySelectorAll('.tab-btn[data-go]').forEach((b) =>
+      b.classList.toggle('active', b.dataset.go === name));
+    window.scrollTo({ top: 0, behavior: 'smooth' });
+  }
+  document.addEventListener('click', (e) => {
+    const go = e.target.closest('[data-go]');
+    if (go) show(go.dataset.go);
+  });
+
+  /* ---------- Auth local (demonstração) ---------- */
+  // Nenhuma senha sai do aparelho. Não é autenticação real.
+  // Próximo passo: Supabase Auth gratuito — ver README.
+  function currentUser() { return store.get('pacocaflix_session', null); }
+  /* ---------- @ (arroba) ---------- */
+  function normalizeHandle(v) {
+    return (v || '').trim().replace(/^@/, '').toLowerCase().replace(/[^a-z0-9._-]/g, '');
+  }
+  function isValidHandle(h) { return /^[a-z0-9._-]{3,20}$/.test(h || ''); }
+  function allUsers() { return store.get('pacocaflix_users', {}); }
+  function findUserByHandle(h) {
+    const n = normalizeHandle(h);
+    if (!n) return null;
+    return Object.values(allUsers()).find((u) => normalizeHandle(u.handle || '') === n) || null;
+  }
+  function ensureHandle(u) {
+    // Contas antigas (sem @) ganham um @ a partir do e-mail, sem colidir.
+    if (u.handle && isValidHandle(u.handle)) return u.handle;
+    const base = normalizeHandle((u.email || '').split('@')[0] || u.name || 'user').slice(0, 16) || 'user';
+    let candidate = base, i = 2;
+    const users = allUsers();
+    while (Object.values(users).some((x) => x !== u && normalizeHandle(x.handle || '') === candidate)) candidate = base.slice(0, 14) + i++;
+    u.handle = candidate;
+    users[u.email] = u;
+    store.set('pacocaflix_users', users);
+    return candidate;
+  }
+  function refreshUser() {
+    let u = currentUser();
+    if (u) {
+      // Se a conta guardada ainda não tem @, cria um a partir do e-mail
+      // (sem apagar a senha guardada) e atualiza a sessão com ele.
+      const users = allUsers();
+      const stored = users[u.email];
+      if (stored) {
+        const h = ensureHandle(stored);
+        if (u.handle !== h) { u = { name: stored.name, email: stored.email, handle: h }; store.set('pacocaflix_session', u); }
+      }
+    }
+    $('whoami').textContent = u ? (u.name + (u.handle ? ' @' + u.handle : '')) : '—';
+    const av = $('topAvatar'); if (av) av.textContent = u ? (u.name || u.handle || 'U').trim().charAt(0).toUpperCase() : 'U';
+    $('helloName').textContent = u ? u.name : 'você';
+    const hh = $('helloHandle'); if (hh) hh.textContent = u && u.handle ? '@' + u.handle : '—';
+    $('btnLogout').style.display = u ? '' : 'none';
+    if (u) show('home'); else show('auth');
+  }
+  function hashDemo(s) { // só para não guardar a senha em texto puro no demo local
+    let h = 0; for (let i = 0; i < s.length; i++) { h = (h * 31 + s.charCodeAt(i)) >>> 0; }
+    return 'demo-' + h.toString(16);
+  }
+  $('btnCreate').addEventListener('click', () => {
+    const name = $('authName').value.trim();
+    const handle = normalizeHandle($('authHandle').value);
+    const email = ($('authEmail').value.trim() || '').toLowerCase();
+    const pass = $('authPass').value;
+    if (!name || !email || pass.length < 4) { $('authMsg').textContent = 'Preencha nome, e-mail e uma senha com 4 letras ou mais (só para testar aqui).'; return; }
+    if (!isValidHandle(handle)) { $('authMsg').textContent = 'Escolha um @ válido: só letras, números, ponto, traço e _, de 3 a 20 caracteres — ex.: @leo'; return; }
+    const users = store.get('pacocaflix_users', {});
+    if (users[email]) { $('authMsg').textContent = 'Essa conta já existe aqui — use “Já tenho conta — fazer login”.'; return; }
+    if (findUserByHandle(handle)) { $('authMsg').textContent = 'Esse @ já está em uso aqui — escolha outro @.'; return; }
+    users[email] = { name, handle, email, pass: hashDemo(pass), createdAt: new Date().toISOString() };
+    store.set('pacocaflix_users', users);
+    store.set('pacocaflix_session', { name, handle, email });
+    $('authMsg').textContent = 'Conta criada (demonstração local). Bem-vindo(a), ' + name + ' @' + handle;
+    refreshUser();
+  });
+  $('btnLogin').addEventListener('click', () => {
+    const raw = ($('authEmail').value.trim() || '').toLowerCase();
+    const pass = $('authPass').value;
+    const users = store.get('pacocaflix_users', {});
+    // Login por e-mail OU por @ (ex.: @leo).
+    const u = users[raw] || findUserByHandle(raw);
+    if (!u || u.pass !== hashDemo(pass)) { $('authMsg').textContent = 'E-mail/@ ou senha não conferem nesta demonstração local.'; return; }
+    ensureHandle(u);
+    store.set('pacocaflix_session', { name: u.name, handle: u.handle, email: u.email });
+    refreshUser();
+  });
+  $('btnLogout').addEventListener('click', () => { store.set('pacocaflix_session', null); refreshUser(); });
+  $('btnTelegram').addEventListener('click', () => {
+    alert('Login com Telegram: placeholder nesta versão.\n\nPara implementar de verdade, crie um bot no @BotFather, use o Telegram Login Widget e verifique o hash no servidor (Supabase Edge Function, por exemplo). Não cole token de bot no código do site. Veja o README.');
+  });
+
+  /* ---------- Buscar por @ ---------- */
+  // Só aparecem contas criadas NESTE aparelho (demonstração local).
+  // Nenhum usuário é inventado. Para buscar entre aparelhos, é preciso
+  // o banco de dados gratuito (Supabase) — veja o README.
+  function renderSearch(resultsId, query) {
+    const el = $(resultsId); if (!el) return;
+    const q = normalizeHandle(query);
+    if (!q) { el.innerHTML = '<p class="small">Digite um @ para buscar — ex.: @leo</p>'; return; }
+    const me = currentUser();
+    const matches = Object.values(allUsers()).filter((u) => normalizeHandle(u.handle || '').includes(q));
+    if (!matches.length) {
+      el.innerHTML = '<p class="small">Ninguém com esse @ aqui neste aparelho ainda. A outra pessoa precisa criar a conta dela <b>neste mesmo aparelho</b> nesta versão de demonstração. Com o banco de dados gratuito (Supabase), a busca passa a funcionar entre aparelhos — veja o README.</p>';
+      return;
+    }
+    el.innerHTML = '';
+    matches.forEach((u) => {
+      const isMe = me && normalizeHandle(me.handle || '') === normalizeHandle(u.handle || '');
+      const card = document.createElement('div');
+      card.className = 'person-card';
+      const av = document.createElement('span');
+      av.className = 'person-avatar';
+      av.textContent = (u.name || u.handle || 'U').trim().charAt(0).toUpperCase();
+      const info = document.createElement('span');
+      info.className = 'person-info';
+      const b = document.createElement('b'); b.textContent = u.name;
+      const h = document.createElement('span'); h.className = 'handle'; h.textContent = '@' + u.handle;
+      info.appendChild(b); info.appendChild(h);
+      const btn = document.createElement('button');
+      btn.className = 'btn'; btn.type = 'button';
+      btn.textContent = isMe ? 'É você' : 'Ligar / conversar';
+      btn.disabled = !!isMe;
+      if (!isMe) btn.addEventListener('click', () => startConversationWith(u));
+      card.appendChild(av); card.appendChild(info); card.appendChild(btn);
+      el.appendChild(card);
+    });
+  }
+  function startConversationWith(u) {
+    const me = currentUser();
+    const room = ['pacocaflix', normalizeHandle(me && me.handle), normalizeHandle(u.handle)].filter(Boolean).join('-').replace(/[^a-z0-9-]/g, '-');
+    $('roomName').value = room;
+    show('call');
+    $('peerStatus').textContent = 'Sala criada para conversar com @' + u.handle + ' (' + u.name + '). Inicie sua câmera e compartilhe seu ID com a outra pessoa para ela entrar na mesma sala.';
+  }
+  function wireSearch(inputId, btnId, resultsId) {
+    const run = () => renderSearch(resultsId, $(inputId).value);
+    $(btnId).addEventListener('click', run);
+    $(inputId).addEventListener('keydown', (e) => { if (e.key === 'Enter') run(); });
+  }
+  wireSearch('searchHandle', 'btnSearchHandle', 'searchResults');
+  wireSearch('searchHandleCall', 'btnSearchHandleCall', 'searchResultsCall');
+
+  /* ---------- PWA ---------- */
+  if ('serviceWorker' in navigator) {
+    window.addEventListener('load', () => navigator.serviceWorker.register('./sw.js').catch(() => {}));
+  }
+  const isStandalone = window.matchMedia('(display-mode: standalone)').matches || window.navigator.standalone;
+  $('installStatus').innerHTML = isStandalone
+    ? '<b>Você já está usando como aplicativo instalado. </b>'
+    : 'Ainda não instalado como PWA — no Safari, Compartilhar → “Adicionar à Tela de Início”.';
+  $('btnInstall').addEventListener('click', () => {
+    alert('Instalar no iPhone (Safari):\n1. Abra este site no Safari.\n2. Toque em Compartilhar.\n3. Toque em “Adicionar à Tela de Início”.\n4. Abra o ícone Paçocaflix — ele abre em tela cheia.');
+  });
+
+  /* ---------- Chamadas WebRTC / PeerJS ---------- */
+  let peer = null, localStream = null, currentCall = null, dataConn = null;
+  let micOn = true, camOn = true, ecoMode = false, audioOnly = false;
+  const peerStatus = $('peerStatus');
+
+  function audioConstraints() {
+    // Voz em primeiro plano, sem abaixar quando outro app toca:
+    // redução de ruído + cancelamento de eco ligados.
+    // Não há “ducking” do nosso lado — não pedimos ao navegador
+    // para abaixar a voz quando outro áudio toca.
+    return {
+      echoCancellation: true,
+      noiseSuppression: true,
+      autoGainControl: true
+    };
+  }
+  function videoConstraints() {
+    if (audioOnly) return false;
+    if (ecoMode) return { width: { ideal: 640 }, height: { ideal: 480 }, frameRate: { ideal: 15 } };
+    return { width: { ideal: 1280 }, height: { ideal: 720 }, frameRate: { ideal: 30 } };
+  }
+  async function startLocal() {
+    try {
+      localStream = await navigator.mediaDevices.getUserMedia({
+        audio: audioConstraints(),
+        video: videoConstraints()
+      });
+      $('localVideo').srcObject = localStream;
+      return true;
+    } catch (e) {
+      peerStatus.textContent = 'Não consegui acessar câmera/microfone: ' + (e && e.message ? e.message : e) + ' — libere a permissão no navegador.';
+      return false;
+    }
+  }
+  function initPeer() {
+    if (peer) return peer;
+    const room = ($('roomName').value.trim() || 'pacoca-sala-1').replace(/[^a-zA-Z0-9-_]/g, '-');
+    const id = 'pacocaflix-' + room + '-' + Math.random().toString(36).slice(2, 6);
+    peer = new Peer(id); // PeerJS nuvem pública gratuita, sem chave
+    peer.on('open', (pid) => { $('myPeerId').textContent = pid; peerStatus.innerHTML = '<b>Peer pronto.</b> Compartilhe seu ID com a outra pessoa.'; });
+    peer.on('error', (err) => { peerStatus.textContent = 'Erro do Peer: ' + (err && err.type ? err.type : err); });
+    peer.on('call', async (call) => {
+      if (!localStream) await startLocal();
+      call.answer(localStream);
+      attachCall(call);
+    });
+    peer.on('connection', (conn) => { dataConn = conn; wireData(conn); });
+    return peer;
+  }
+  function attachCall(call) {
+    currentCall = call;
+    call.on('stream', (remote) => { $('remoteVideo').srcObject = remote; peerStatus.innerHTML = '<b>Chamada conectada </b>'; });
+    call.on('close', () => { peerStatus.textContent = 'Chamada encerrada.'; $('remoteVideo').srcObject = null; });
+    call.on('error', () => { peerStatus.textContent = 'A chamada caiu. Tente ligar de novo.'; });
+  }
+  function wireData(conn) {
+    conn.on('data', (msg) => handleSync(msg));
+    conn.on('open', () => peerStatus.innerHTML = '<b>Conectado — sincronização ligada.</b>');
+  }
+  function sendSync(msg) {
+    if (dataConn && dataConn.open) { try { dataConn.send(msg); } catch (e) {} }
+    // Também para abas do mesmo aparelho:
+    try { new BroadcastChannel('pacocaflix').postMessage(msg); } catch (e) {}
+  }
+  try {
+    new BroadcastChannel('pacocaflix').onmessage = (e) => handleSync(e.data);
+  } catch (e) {}
+
+  $('btnStartCall').addEventListener('click', async () => {
+    initPeer();
+    await startLocal();
+    peerStatus.innerHTML = '<b>Você está na sala.</b> Copie seu ID e mande para a outra pessoa.';
+  });
+  $('btnCallPeer').addEventListener('click', async () => {
+    const target = $('peerId').value.trim();
+    if (!target) { peerStatus.textContent = 'Digite o ID da outra pessoa.'; return; }
+    initPeer();
+    if (!localStream) await startLocal();
+    if (!localStream) return;
+    const call = peer.call(target, localStream);
+    attachCall(call);
+    dataConn = peer.connect(target);
+    wireData(dataConn);
+    peerStatus.textContent = 'Ligando…';
+  });
+  function toggleTrack(kind, on) {
+    if (!localStream) return;
+    localStream.getTracks().filter((t) => t.kind === kind).forEach((t) => { t.enabled = on; });
+  }
+  $('btnMic').addEventListener('click', () => {
+    micOn = !micOn; toggleTrack('audio', micOn);
+    $('btnMic').textContent = micOn ? 'Mic ligado' : 'Mic desligado';
+    $('btnMic').classList.toggle('on', micOn);
+  });
+  $('btnCam').addEventListener('click', () => {
+    camOn = !camOn; toggleTrack('video', camOn);
+    $('btnCam').textContent = camOn ? 'Câmera ligada' : 'Câmera desligada';
+    $('btnCam').classList.toggle('on', camOn);
+  });
+  // Botões de mic/câmera do topo: espelham os da chamada.
+  const userMicBtn = $('userMicBtn'), userCamBtn = $('userCamBtn');
+  if (userMicBtn) userMicBtn.addEventListener('click', () => {
+    $('btnMic').click();
+    userMicBtn.classList.toggle('off', !micOn);
+  });
+  if (userCamBtn) userCamBtn.addEventListener('click', () => {
+    $('btnCam').click();
+    userCamBtn.classList.toggle('off', !camOn);
+  });
+  $('btnAudioOnly').addEventListener('click', async () => {
+    audioOnly = !audioOnly;
+    $('btnAudioOnly').textContent = audioOnly ? ' Só áudio: ligado' : ' Só áudio';
+    $('btnAudioOnly').classList.toggle('on', audioOnly);
+    if (localStream) { localStream.getTracks().forEach((t) => t.stop()); localStream = null; }
+    await startLocal();
+  });
+  $('btnEco').addEventListener('click', async () => {
+    ecoMode = !ecoMode;
+    $('btnEco').textContent = ecoMode ? 'Economia de bateria: ligada (480p)' : ' Economia de bateria: desligada';
+    $('btnEco').classList.toggle('on', ecoMode);
+    if (localStream) { localStream.getTracks().forEach((t) => t.stop()); localStream = null; await startLocal(); }
+  });
+  $('btnScreen').addEventListener('click', async () => {
+    try {
+      const screen = await navigator.mediaDevices.getDisplayMedia({ video: true, audio: false });
+      $('localVideo').srcObject = screen;
+      peerStatus.textContent = 'Compartilhando tela. Lembrete: Netflix / Disney+ ficam pretos por DRM — use o modo manual para eles.';
+      screen.getVideoTracks()[0].addEventListener('ended', async () => { await startLocal(); });
+    } catch (e) { peerStatus.textContent = 'Compartilhar tela cancelado ou não permitido.'; }
+  });
+  $('btnHangup').addEventListener('click', () => {
+    if (currentCall) currentCall.close();
+    if (localStream) localStream.getTracks().forEach((t) => t.stop());
+    localStream = null; $('localVideo').srcObject = null; $('remoteVideo').srcObject = null;
+    peerStatus.textContent = 'Chamada encerrada.';
+  });
+
+  /* ---------- Assistir junto ---------- */
+  let ytPlayer = null, ytReady = false;
+  window.onYouTubeIframeAPIReady = function () { ytReady = true; };
+  function ytVideoId(input) {
+    const v = (input || '').trim();
+    const m = v.match(/[?&]v=([^&]+)/) || v.match(/youtu\.be\/([^?]+)/) || v.match(/\/shorts\/([^?]+)/);
+    return m ? m[1] : v;
+  }
+  function createYtPlayer(opts) {
+    ytPlayer = new YT.Player('ytPlayer', Object.assign({
+      playerVars: { playsinline: 1, rel: 0 },
+      events: { onStateChange: (e) => {
+        if (e.data === YT.PlayerState.PLAYING) sendSync({ type: 'yt', action: 'play', time: ytPlayer.getCurrentTime() });
+        if (e.data === YT.PlayerState.PAUSED) sendSync({ type: 'yt', action: 'pause', time: ytPlayer.getCurrentTime() });
+      }}
+    }, opts));
+    return ytPlayer;
+  }
+  function loadYtById(id) {
+    if (!window.YT || !ytReady) { $('ytStatus').textContent = 'A API do YouTube ainda está carregando — tente de novo em alguns segundos.'; return false; }
+    if (ytPlayer) { try { ytPlayer.loadVideoById(id); } catch (e) {} }
+    else createYtPlayer({ videoId: id });
+    $('ytStatus').textContent = 'Vídeo carregado: ' + id + ' (público, via API oficial do YouTube).';
+    sendSync({ type: 'yt', action: 'load', videoId: id });
+    return true;
+  }
+  // Prepara uma sessão de cinema por busca no YouTube — PAUSADA.
+  // Não dá play sozinha: só começa quando alguém disser "pode começar".
+  let currentSession = null;
+  // Temas de cinema: aplicam cores, banner e estilo à sala inteira.
+  function cinemaThemeFor(title) {
+    const t = (title || '').toLowerCase();
+    if (/blogueira/.test(t)) return 'blogueiras';
+    if (/cinema|filme|sess[aã]o/.test(t)) return 'cinema';
+    return 'romance';
+  }
+  function applyCinemaTheme(title, started) {
+    const theme = cinemaThemeFor(title);
+    document.body.dataset.cinema = theme;
+    const banner = $('sessionBanner');
+    if (banner) banner.dataset.theme = theme;
+    const state = $('sessionState');
+    if (state) {
+      state.textContent = started ? '▶ Começou — bom filme! ' : '⏸ Pronto, pausado — esperando “pode começar”';
+      state.classList.toggle('started', !!started);
+    }
+    return theme;
+  }
+  function clearCinemaTheme() {
+    delete document.body.dataset.cinema;
+    currentSession = null;
+    const banner = $('sessionBanner');
+    if (banner) banner.classList.add('hidden');
+    $('ytStatus').textContent = 'Sessão encerrada. Tema normal de volta. ';
+  }
+  function cueYtSearch(query, title) {
+    const q = (query || '').trim(); if (!q) return false;
+    if (!window.YT || !ytReady) { $('ytStatus').textContent = 'A API do YouTube ainda está carregando — tente de novo em alguns segundos.'; return false; }
+    currentSession = { title: title || q, query: q, ready: true, started: false };
+    const theme = applyCinemaTheme(currentSession.title, false);
+    const banner = $('sessionBanner');
+    banner.classList.remove('hidden');
+    $('sessionTitle').textContent = ' Sessão ' + currentSession.title;
+    $('sessionStatus').textContent = 'Prontinho, pausado — esperando vocês dizerem “pode começar”.';
+    $('ytId').value = q;
+    // Recria o player com busca do YouTube, em modo cue (pausado).
+    try { if (ytPlayer && ytPlayer.destroy) ytPlayer.destroy(); } catch (e) {}
+    ytPlayer = null;
+    createYtPlayer({ playerVars: { playsinline: 1, rel: 0, listType: 'search', list: q } });
+    // Garante pausa assim que estiver pronto:
+    const iv = setInterval(() => { try { if (ytPlayer && ytPlayer.pauseVideo) { ytPlayer.pauseVideo(); clearInterval(iv); } } catch (e) {} }, 500);
+    setTimeout(() => clearInterval(iv), 8000);
+    $('ytStatus').textContent = 'Sessão "' + currentSession.title + '" preparada e pausada — busca no YouTube por: ' + q + ' — tema de cinema: ' + theme + '.';
+    sendSync({ type: 'session', title: currentSession.title, query: q, theme });
+    show('watch');
+    return true;
+  }
+  function startSession() {
+    if (!currentSession) { $('ytStatus').textContent = 'Nenhuma sessão preparada ainda — peça para a Paçoca preparar um título.'; return false; }
+    if (!ytPlayer) return false;
+    currentSession.started = true;
+    applyCinemaTheme(currentSession.title, true);
+    $('sessionStatus').textContent = 'Começou! Bom filme, vocês dois';
+    ytPlayer.playVideo();
+    sendSync({ type: 'yt', action: 'play', time: 0 });
+    sendSync({ type: 'session-start', title: currentSession.title });
+    return true;
+  }
+  window.__pacocaflix = { cueYtSearch, startSession };
+  $('btnLoadYt').addEventListener('click', () => {
+    const id = ytVideoId($('ytId').value);
+    if (!id) { $('ytStatus').textContent = 'Digite o ID ou o link de um vídeo público do YouTube.'; return; }
+    loadYtById(id);
+  });
+  const btnEnd = $('btnEndSession');
+  if (btnEnd) btnEnd.addEventListener('click', () => { clearCinemaTheme(); sendSync({ type: 'session-end' }); });
+  $('btnYtPlay').addEventListener('click', () => { if (ytPlayer) { ytPlayer.playVideo(); sendSync({ type: 'yt', action: 'play', time: ytPlayer.getCurrentTime() }); } });
+  $('btnYtPause').addEventListener('click', () => { if (ytPlayer) { ytPlayer.pauseVideo(); sendSync({ type: 'yt', action: 'pause', time: ytPlayer.getCurrentTime() }); } });
+  $('btnYtSync').addEventListener('click', () => { if (ytPlayer) { sendSync({ type: 'yt', action: 'seek', time: ytPlayer.getCurrentTime() }); $('ytStatus').textContent = 'Tempo sincronizado: ' + Math.round(ytPlayer.getCurrentTime()) + 's.'; } });
+
+  function handleSync(msg) {
+    if (!msg || typeof msg !== 'object') return;
+    if (msg.type === 'yt' && ytPlayer) {
+      if (msg.action === 'play') { if (msg.time != null) ytPlayer.seekTo(msg.time, true); ytPlayer.playVideo(); }
+      if (msg.action === 'pause') { if (msg.time != null) ytPlayer.seekTo(msg.time, true); ytPlayer.pauseVideo(); }
+      if (msg.action === 'seek' && msg.time != null) ytPlayer.seekTo(msg.time, true);
+      if (msg.action === 'load' && msg.videoId) { $('ytId').value = msg.videoId; $('btnLoadYt').click(); }
+    }
+    if (msg.type === 'session' && msg.query) {
+      currentSession = { title: msg.title || msg.query, query: msg.query, ready: true, started: false };
+      applyCinemaTheme(currentSession.title, false);
+      const banner = $('sessionBanner');
+      banner.classList.remove('hidden');
+      $('sessionTitle').textContent = ' Sessão ' + currentSession.title;
+      $('sessionStatus').textContent = 'Prontinho, pausado — esperando vocês dizerem “pode começar”.';
+    }
+    if (msg.type === 'session-start' && currentSession) {
+      currentSession.started = true;
+      applyCinemaTheme(currentSession.title, true);
+      $('sessionStatus').textContent = 'Começou! Bom filme, vocês dois';
+    }
+    if (msg.type === 'session-end') { clearCinemaTheme(); }
+    if (msg.type === 'manual') {
+      $('manualStatus').textContent = msg.action === 'play'
+        ? 'A outra pessoa apertou PLAY — aperte play no seu Netflix / Disney+ agora!'
+        : 'A outra pessoa apertou PAUSAR — pause aí também.';
+    }
+    if (msg.type === 'draw' && msg.points) drawRemote(msg.points, msg.color, msg.size);
+  }
+  $('btnManualPlay').addEventListener('click', () => {
+    const t = $('manualTitle').value.trim() || 'o que vocês combinaram';
+    $('manualStatus').textContent = 'Play agora — assistindo: ' + t;
+    sendSync({ type: 'manual', action: 'play' });
+  });
+  $('btnManualPause').addEventListener('click', () => {
+    $('manualStatus').textContent = 'Pausado para os dois.';
+    sendSync({ type: 'manual', action: 'pause' });
+  });
+
+  /* ---------- Desenhar junto ---------- */
+  const canvas = $('drawCanvas'), ctx = canvas.getContext('2d');
+  let drawing = false, last = null;
+  function pos(e) {
+    const r = canvas.getBoundingClientRect();
+    const x = (e.touches ? e.touches[0].clientX : e.clientX) - r.left;
+    const y = (e.touches ? e.touches[0].clientY : e.clientY) - r.top;
+    return { x: x * (canvas.width / r.width), y: y * (canvas.height / r.height) };
+  }
+  function line(a, b, color, size) {
+    ctx.strokeStyle = color; ctx.lineWidth = size; ctx.lineCap = 'round';
+    ctx.beginPath(); ctx.moveTo(a.x, a.y); ctx.lineTo(b.x, b.y); ctx.stroke();
+  }
+  function drawRemote(points, color, size) { for (let i = 1; i < points.length; i++) line(points[i - 1], points[i], color, size); }
+  canvas.addEventListener('pointerdown', (e) => { drawing = true; last = pos(e); canvas.setPointerCapture(e.pointerId); });
+  canvas.addEventListener('pointermove', (e) => {
+    if (!drawing) return;
+    const p = pos(e), color = $('drawColor').value, size = +$('drawSize').value;
+    line(last, p, color, size);
+    sendSync({ type: 'draw', points: [last, p], color, size });
+    last = p;
+  });
+  ['pointerup', 'pointercancel', 'pointerleave'].forEach((ev) => canvas.addEventListener(ev, () => { drawing = false; last = null; }));
+  $('btnClearDraw').addEventListener('click', () => ctx.clearRect(0, 0, canvas.width, canvas.height));
+
+  /* ---------- Tarefas ---------- */
+  function renderTasks() {
+    const list = store.get('pacocaflix_tasks', []);
+    // Badge da aba Tarefas: só os afazeres ainda não feitos.
+    const pending = list.filter((t) => !t.done).length;
+    const b = $('taskBadge');
+    if (b) {
+      b.textContent = pending > 9 ? '9+' : String(pending);
+      b.classList.toggle('hidden', pending === 0);
+    }
+    $('taskList').innerHTML = '';
+    if (!list.length) { $('taskList').innerHTML = '<p class="small">Nenhum afazer ainda — adicione o primeiro </p>'; return; }
+    list.forEach((t, i) => {
+      const div = document.createElement('div');
+      div.className = 'task' + (t.done ? ' done' : '');
+      div.innerHTML = '<input type="checkbox"' + (t.done ? ' checked' : '') + '><span></span><button class="btn ghost small" type="button"></button>';
+      div.querySelector('span').textContent = t.text;
+      div.querySelector('input').addEventListener('change', (e) => { list[i].done = e.target.checked; store.set('pacocaflix_tasks', list); renderTasks(); });
+      div.querySelector('button').addEventListener('click', () => { list.splice(i, 1); store.set('pacocaflix_tasks', list); renderTasks(); });
+      $('taskList').appendChild(div);
+    });
+  }
+  $('btnAddTask').addEventListener('click', () => {
+    const v = $('taskInput').value.trim(); if (!v) return;
+    const list = store.get('pacocaflix_tasks', []);
+    list.push({ text: v, done: false, at: new Date().toISOString() });
+    store.set('pacocaflix_tasks', list); $('taskInput').value = ''; renderTasks();
+  });
+  $('taskInput').addEventListener('keydown', (e) => { if (e.key === 'Enter') $('btnAddTask').click(); });
+
+  /* ---------- Fotos ---------- */
+  function renderPhotos() {
+    const photos = store.get('pacocaflix_photos', []);
+    const grid = $('photoGrid'); grid.innerHTML = '';
+    if (!photos.length) { grid.innerHTML = '<div class="ph"><br>Suas fotos aparecem aqui</div>'; return; }
+    photos.forEach((src) => {
+      const img = document.createElement('img'); img.src = src; img.alt = 'Foto do casal';
+      grid.appendChild(img);
+    });
+  }
+  $('photoInput').addEventListener('change', (e) => {
+    const file = e.target.files && e.target.files[0]; if (!file) return;
+    const reader = new FileReader();
+    reader.onload = () => {
+      const photos = store.get('pacocaflix_photos', []);
+      photos.unshift(reader.result);
+      store.set('pacocaflix_photos', photos.slice(0, 12)); // limite local
+      renderPhotos();
+    };
+    reader.readAsDataURL(file);
+  });
+
+  /* ---------- Paçoca — assistente  ---------- */
+  // Modo local por padrão: respostas prontas no aparelho, sem enviar nada.
+  // Com a chave do OpenRouter do próprio usuário (opcional, só no aparelho),
+  // tenta o OpenRouter — os modelos gratuitos TÊM limites/cotas, NÃO são
+  // ilimitados; se falhar, volta ao modo local.
+  // Correção: a Paçoca usa OpenRouter, NÃO o Gemini direto.
+  // Nenhuma chave está embutida no código.
+  const PACOCA_CANNED = [
+    { re: /corrida das blogueiras/i, title: 'Corrida das Blogueiras' },
+    { re: /filme|cinema|sess[aã]o/i, title: null }
+  ];
+  function pacocaSay(text, who) {
+    [['pacocaLog']].forEach(([id]) => {
+      const log = $(id); if (!log) return;
+      const div = document.createElement('div');
+      div.className = 'chat-msg ' + (who === 'you' ? 'you' : 'pacoca');
+      div.textContent = text;
+      log.appendChild(div); log.scrollTop = log.scrollHeight;
+    });
+  }
+  const OPENROUTER_DEFAULT_MODEL = 'google/gemma-3-4b-it:free';
+  function openRouterKey() { return (store.get('pacocaflix_openrouter_key', '') || '').trim(); }
+  function openRouterModel() {
+    const el = $('openRouterModel');
+    const v = el ? el.value.trim() : '';
+    return v || OPENROUTER_DEFAULT_MODEL;
+  }
+  function refreshOpenRouterStatus() {
+    const has = !!openRouterKey();
+    $('openRouterStatus').textContent = has
+      ? 'Chave do OpenRouter salva neste aparelho. Modelo: ' + openRouterModel() + '. Lembrete: os modelos gratuitos do OpenRouter TÊM limites/cotas — não são ilimitados.'
+      : 'Nenhuma chave salva. A Paçoca está no modo local.';
+    $('pacocaStatus').textContent = has
+      ? 'OpenRouter ligado (com a sua chave, só neste aparelho, modelo ' + openRouterModel() + '). Se a cota acabar, volto ao modo local.'
+      : 'Modo local: sem chave do OpenRouter, a Paçoca responde com respostas prontas no aparelho.';
+  }
+  $('btnSaveOpenRouter').addEventListener('click', () => {
+    const k = $('openRouterKey').value.trim();
+    if (!k) { $('openRouterStatus').textContent = 'Cole uma chave válida do OpenRouter, ou deixe vazio para o modo local. Nunca compartilhe sua chave no chat.'; return; }
+    // Só no aparelho (localStorage). Nunca enviada para os nossos servidores
+    // e nunca embutida no código. Só vai para o OpenRouter quando a Paçoca responder.
+    store.set('pacocaflix_openrouter_key', k);
+    store.set('pacocaflix_openrouter_model', openRouterModel());
+    $('openRouterKey').value = '';
+    refreshOpenRouterStatus();
+    pacocaSay('Prontinho! Sua chave do OpenRouter ficou só neste aparelho. E lembra: os modelos gratuitos têm limites, não são ilimitados — se acabar a cota, eu volto ao modo local.');
+  });
+  $('btnClearOpenRouter').addEventListener('click', () => {
+    store.set('pacocaflix_openrouter_key', '');
+    refreshOpenRouterStatus();
+    pacocaSay('Apaguei sua chave do OpenRouter deste aparelho. Voltei ao modo local.');
+  });
+  const savedModel = store.get('pacocaflix_openrouter_model', '');
+  if (savedModel && $('openRouterModel')) $('openRouterModel').value = savedModel;
+  if ($('openRouterModel')) $('openRouterModel').addEventListener('change', () => {
+    store.set('pacocaflix_openrouter_model', openRouterModel());
+    refreshOpenRouterStatus();
+  });
+
+  // Privacidade — opt-in, só no aparelho, com consentimento dos dois.
+  function refreshPrivacy() {
+    const on = !!store.get('pacocaflix_privacy_optin', false);
+    $('privacyToggle').checked = on;
+    $('privacyStatus').textContent = on
+      ? 'Análise de conversa: ligada NESTE aparelho, só no aparelho. Para análise em segundo plano valer, a outra pessoa também precisa ligar no aparelho dela.'
+      : 'Análise de conversa: desligada. Nada é enviado para fora do aparelho.';
+  }
+  $('privacyToggle').addEventListener('change', (e) => {
+    store.set('pacocaflix_privacy_optin', !!e.target.checked);
+    refreshPrivacy();
+  });
+
+  async function askOpenRouter(prompt) {
+    const key = openRouterKey();
+    if (!key) return null;
+    try {
+      const res = await fetch('https://openrouter.ai/api/v1/chat/completions', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          'Authorization': 'Bearer ' + key,
+          'HTTP-Referer': location.origin,
+          'X-Title': 'Pacocaflix'
+        },
+        body: JSON.stringify({
+          model: openRouterModel(),
+          messages: [
+            { role: 'system', content: 'Você é a Paçoca, assistente fofa do casal no app Paçocaflix. Responda em português, curto e carinhoso.' },
+            { role: 'user', content: prompt }
+          ]
+        })
+      });
+      if (!res.ok) return null; // cota/limite acabou ou chave/modelo inválido → volta ao local
+      const data = await res.json();
+      const t = data && data.choices && data.choices[0] && data.choices[0].message && data.choices[0].message.content;
+      return (t || '').trim() || null;
+    } catch (e) { return null; }
+  }
+  function localPacocaReply(raw) {
+    const text = (raw || '').toLowerCase();
+    if (/pode come[çc]ar|come[çc]ar|play/i.test(text)) return { action: 'start' };
+    if (/abrir (o )?youtube|abre (o )?youtube/i.test(text)) return { action: 'open-youtube' };
+    if (/abrir (a )?chamada|ligar|chamada/i.test(text)) return { action: 'open-call' };
+    if (/desenhar/i.test(text)) return { action: 'open-draw' };
+    if (/tarefa|afazer/i.test(text)) return { action: 'open-tasks' };
+    if (/foto/i.test(text)) return { action: 'open-photos' };
+    const m = text.match(/vamos assistir\s+(.+)|assistir\s+(.+)/);
+    if (m) {
+      const title = (m[1] || m[2] || '').replace(/^(o|a|um|uma)\s+/i, '').trim();
+      if (title) return { action: 'watch', title };
+    }
+    if (/oi|ol[aá]|boa noite|bom dia|boa tarde/i.test(text)) return { reply: 'Oi! Quer assistir alguma coisa juntos? Me diz o título que eu preparo a sessão pausadinha.' };
+    return { reply: 'Entendi! Se quiser assistir junto, me diz “Paçoca, vamos assistir [título]” — eu preparo a sessão pausada, e só começa quando vocês disserem “pode começar”.' };
+  }
+  async function handlePacoca(raw) {
+    const text = (raw || '').trim();
+    if (!text) return;
+    pacocaSay(text, 'you');
+    const local = localPacocaReply(text);
+    if (local.action === 'start') {
+      if (startSession()) pacocaSay('Pode deixar — começou! Bom filme, vocês dois!');
+      else pacocaSay('Ainda não preparei nenhuma sessão… Me diz “Paçoca, vamos assistir [título]” primeiro, que eu deixo tudo pausadinho esperando vocês.');
+      return;
+    }
+    if (local.action === 'open-youtube') { show('watch'); pacocaSay('Abri o Assistir Junto para vocês. Escolhe um vídeo público do YouTube ou me diz o título.'); return; }
+    if (local.action === 'open-call') { show('call'); pacocaSay('Abri a chamada. É só iniciar a câmera e ligar para a outra pessoa.'); return; }
+    if (local.action === 'open-draw') { show('draw'); pacocaSay('Abri o Desenhar Junto. Rabisquem à vontade!'); return; }
+    if (local.action === 'open-tasks') { show('tasks'); pacocaSay('Abri os Afazeres do Dia. '); return; }
+    if (local.action === 'open-photos') { show('photos'); pacocaSay('Abri as Fotos. '); return; }
+    if (local.action === 'watch') {
+      const title = local.title;
+      pacocaSay('Preparando a Sessão ' + title + '… Vou deixar pausadinha, esperando vocês.');
+      const ok = cueYtSearch(title, title);
+      if (ok) pacocaSay('Prontinho! Sessão ' + title + ' preparada e pausada. Quando estiverem prontos, é só dizer “pode começar”.');
+      else pacocaSay('A API do YouTube ainda está carregando — tenta de novo em alguns segundinhos, por favor?');
+      return;
+    }
+    // Sem ação local: tenta o OpenRouter (se houver chave), senão resposta pronta.
+    const ai = await askOpenRouter(text);
+    pacocaSay(ai || local.reply || 'Oi! ');
+  }
+  function sendPacocaFrom(inputId) {
+    const el = $(inputId); if (!el) return;
+    const v = el.value; el.value = '';
+    handlePacoca(v);
+  }
+  $('btnPacocaSend').addEventListener('click', () => sendPacocaFrom('pacocaInput'));
+  $('pacocaInput').addEventListener('keydown', (e) => { if (e.key === 'Enter') sendPacocaFrom('pacocaInput'); });
+  $('btnPacocaStart').addEventListener('click', () => handlePacoca('pode começar'));
+
+  // Voz: Web Speech API, pt-BR, quando o navegador permitir. Sem ela, use texto.
+  let recognizing = false, recognition = null;
+  function startVoice(btn) {
+    const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
+    if (!SR) { pacocaSay('Voz não disponível neste navegador — escreve para mim que eu entendo!'); return; }
+    if (recognizing) { try { recognition.stop(); } catch (e) {} return; }
+    recognition = new SR();
+    recognition.lang = 'pt-BR';
+    recognition.interimResults = false;
+    recognition.maxAlternatives = 1;
+    recognition.onresult = (e) => {
+      const heard = e.results && e.results[0] && e.results[0][0] && e.results[0][0].transcript;
+      if (heard) handlePacoca(heard);
+    };
+    recognition.onend = () => { recognizing = false; if (btn) btn.textContent = 'Falar com a Paçoca'; };
+    recognition.onerror = () => { recognizing = false; pacocaSay('Não consegui ouvir — tenta escrever?'); };
+    try { recognition.start(); recognizing = true; if (btn) btn.textContent = 'Ouvindo… toque para parar'; } catch (e) {}
+  }
+  $('btnPacocaVoice').addEventListener('click', (e) => startVoice(e.currentTarget));
+
+  refreshOpenRouterStatus();
+  refreshPrivacy();
+  renderTasks();
+  renderPhotos();
+  refreshUser();
+})();

@@ -1,0 +1,304 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
+  <meta name="theme-color" content="#1e1f22">
+  <meta name="description" content="Paçocaflix — chamadas, assistir junto, desenhar junto, afazeres e fotos.">
+  <title>Paçocaflix</title>
+  <link rel="manifest" href="manifest.json">
+  <link rel="apple-touch-icon" href="apple-touch-icon.png">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+  <meta name="apple-mobile-web-app-title" content="Paçocaflix">
+  <link rel="stylesheet" href="styles.css">
+  <script src="https://unpkg.com/peerjs@1.5.4/dist/peerjs.min.js"></script>
+  <script src="https://www.youtube.com/iframe_api"></script>
+</head>
+<body class="logged-out">
+  <div class="app">
+<header class="topbar" id="topbar">
+      <div class="brand"><span class="brand-mark">PF</span><span class="brand-name">Paçocaflix</span></div>
+      <div class="top-profile">
+        <span class="top-avatar" id="topAvatar">U</span>
+        <span class="top-name" id="whoami">—</span>
+        <button class="icon-btn" id="userMicBtn" type="button" title="Microfone" aria-label="Microfone"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 14a3 3 0 0 0 3-3V5a3 3 0 0 0-6 0v6a3 3 0 0 0 3 3zm5-3a5 5 0 0 1-10 0H5a7 7 0 0 0 6 6.92V21h2v-3.08A7 7 0 0 0 19 11h-2z"/></svg></button>
+        <button class="icon-btn" id="userCamBtn" type="button" title="Câmera" aria-label="Câmera"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M17 10.5V7a1 1 0 0 0-1-1H4a1 1 0 0 0-1 1v10a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1v-3.5l4 4v-11l-4 4z"/></svg></button>
+        <button class="icon-btn" id="btnLogout" type="button" title="Sair" aria-label="Sair"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M17 7l-1.41 1.41L18.17 11H8v2h10.17l-2.58 2.58L17 17l5-5-5-5zM4 5h8V3H4a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h8v-2H4V5z"/></svg></button>
+      </div>
+    </header>
+<!-- Área principal -->
+    <main class="main">
+      <header class="chat-header">
+        <span class="hash">#</span><span class="channel-name">Paçocaflix</span>
+        <span class="channel-topic">Chamadas, assistir junto, desenhar junto, afazeres e fotos.</span>
+      </header>
+
+      <div class="content">
+        <section id="screen-auth" class="screen active">
+          <div class="auth-wrap">
+            <div class="card auth-card">
+              <h1>Paçocaflix</h1>
+              <p class="small">Chamadas de vídeo e áudio, assistir junto, desenhar junto, afazeres do dia e fotos — em um só lugar.</p>
+              <h2 id="authTitle">Crie sua primeira conta</h2>
+              <p class="small">Nesta primeira versão a conta é uma <b>demonstração local</b>: ela fica só no seu aparelho (localStorage) e nenhuma senha é enviada para lugar nenhum. Para contas reais, o próximo passo é o Supabase gratuito — veja o README.</p>
+              <div class="notice">Demonstração local — não use aqui uma senha que você usa em outro lugar.</div>
+              <label for="authName">Seu nome</label>
+              <input id="authName" type="text" placeholder="Ex.: Leonardo" autocomplete="name">
+              <label for="authHandle">Seu @ (arroba) — único</label>
+              <input id="authHandle" type="text" placeholder="@leo" autocomplete="username">
+              <p class="small">É com esse @ que a outra pessoa vai te achar em “Buscar por @”. Só letras, números, ponto, traço e _, de 3 a 20 caracteres.</p>
+              <label for="authEmail">E-mail (ou @ para entrar)</label>
+              <input id="authEmail" type="email" placeholder="voce@exemplo.com" autocomplete="email">
+              <label for="authPass">Senha (demonstração local)</label>
+              <input id="authPass" type="password" placeholder="Crie uma senha só para testar aqui" autocomplete="new-password">
+              <div class="row" style="margin-top:16px">
+                <button class="btn" id="btnCreate" type="button">Criar minha conta</button>
+                <button class="btn ghost" id="btnLogin" type="button">Já tenho conta — fazer login</button>
+              </div>
+              <p class="status" id="authMsg"></p>
+            </div>
+            <div class="card">
+              <h3>Entrar com Telegram — em breve</h3>
+              <p class="small">O login com Telegram está marcado como <b>placeholder</b> nesta versão. Ele não está implementado ainda, porque precisa do bot do Telegram e da verificação no servidor. Instruções no README, na seção “Telegram login (futuro)”.</p>
+              <button class="btn ghost" id="btnTelegram" type="button">Entrar com Telegram (em breve)</button>
+            </div>
+          </div>
+        </section>
+
+        <section id="screen-home" class="screen">
+          <div class="page-head">
+            <h1>Olá, <span id="helloName">você</span></h1>
+            <p class="small">Seu @: <b id="helloHandle">—</b></p>
+            <p>Escolha o que vocês querem fazer agora. Funciona no navegador e dá para instalar na tela inicial do iPhone como PWA.</p>
+          </div>
+          <div class="tabs" id="homeTabs">
+            <button class="tab active" data-go="call" type="button">Chamada</button>
+            <button class="tab" data-go="watch" type="button">Assistir junto</button>
+            <button class="tab" data-go="draw" type="button">Desenhar junto</button>
+            <button class="tab" data-go="tasks" type="button">Afazeres do dia</button>
+            <button class="tab" data-go="photos" type="button">Fotos</button>
+          </div>
+          <div class="grid">
+            <button class="tile" data-go="call" type="button"><b>Chamada</b><span>Vídeo e áudio, compartilhar tela, redução de ruído e modo economia de bateria.</span></button>
+            <button class="tile" data-go="watch" type="button"><b>Assistir junto</b><span>YouTube sincronizado e modo manual para Netflix / Disney+ — cada um com a sua assinatura.</span></button>
+            <button class="tile" data-go="draw" type="button"><b>Desenhar junto</b><span>Um canvas só para os dois, com cores e limpeza.</span></button>
+            <button class="tile" data-go="tasks" type="button"><b>Afazeres do dia</b><span>Lista do dia para os dois, com check.</span></button>
+            <button class="tile" data-go="photos" type="button"><b>Fotos</b><span>Fotos de vocês na tela inicial do app.</span></button>
+          </div>
+          <div class="card">
+            <h3>Buscar por @</h3>
+            <p class="small">Digite o @ de quem também criou conta aqui — por exemplo, <b>@leo</b>. Nesta versão a busca funciona entre as contas criadas <b>neste aparelho</b> (demonstração local). Não inventamos outros usuários: só aparecem contas criadas aqui.</p>
+            <label for="searchHandle">Buscar por @</label>
+            <div class="row">
+              <input id="searchHandle" type="text" placeholder="@leo" autocomplete="off">
+              <button class="btn" id="btnSearchHandle" type="button">Buscar</button>
+            </div>
+            <div id="searchResults" style="margin-top:12px"><p class="small">Digite um @ para buscar — ex.: @leo</p></div>
+          </div>
+          <div class="card">
+            <h3>Instalar no iPhone</h3>
+            <p class="small">No Safari: toque em Compartilhar → <b>“Adicionar à Tela de Início”</b>. O Paçocaflix abre em tela cheia, como um aplicativo, sem anúncio.</p>
+            <p class="status" id="installStatus">Verificando instalação…</p>
+            <button class="btn small" id="btnInstall" type="button">Como instalar (PWA)</button>
+          </div>
+          <div class="card">
+            <h3>Sobre Netflix e Disney+</h3>
+            <p class="small">Compartilhar a tela do Netflix ou do Disney+ fica <b>preta</b> por causa da proteção DRM deles — não é bug, é o próprio serviço bloqueando a captura para ninguém gravar o filme. Por isso o Paçocaflix <b>não captura, não incorpora e não burla o DRM</b>. No modo manual, cada um abre o Netflix / Disney+ no seu aparelho, com a sua assinatura, e o Paçocaflix só sincroniza play, pausa e tempo entre vocês.</p>
+          </div>
+        </section>
+
+        <section id="screen-call" class="screen">
+          <button class="btn ghost small" data-go="home" type="button">Voltar</button>
+          <div class="card">
+            <h2>Chamada</h2>
+            <p class="small"><b>Paçoca só está disponível durante a chamada</b> — ela aparece no painel ao lado do vídeo. Fora da chamada, ela não aparece.</p>
+            <p class="small">WebRTC com PeerJS (nuvem pública gratuita, sem chave). A voz fica em primeiro plano: o áudio da chamada não é abaixado quando outro aplicativo toca — o processamento de áudio usa <b>redução de ruído e cancelamento de eco ligados, e sem “ducking”</b> no nosso lado. A qualidade final também depende da internet dos dois.</p>
+            <p class="status" id="peerStatus">Peer: ainda não conectado.</p>
+            <label for="roomName">Nome da sala</label>
+            <div class="row">
+              <input id="roomName" type="text" value="pacoca-sala-1" placeholder="pacoca-sala-1">
+              <button class="btn" id="btnStartCall" type="button">Iniciar minha câmera</button>
+            </div>
+            <label for="peerId">ID da outra pessoa (aparece na tela dela, em “Meu ID”)</label>
+            <div class="row">
+              <input id="peerId" type="text" placeholder="pacocaflix-...">
+              <button class="btn" id="btnCallPeer" type="button">Ligar</button>
+            </div>
+            <p class="small">Meu ID: <b id="myPeerId">—</b></p>
+          </div>
+          <div class="card">
+            <h3>Buscar por @ para ligar</h3>
+            <p class="small">Ache quem também criou conta neste aparelho e comece uma conversa / chamada com ela.</p>
+            <label for="searchHandleCall">Buscar por @</label>
+            <div class="row">
+              <input id="searchHandleCall" type="text" placeholder="@leo" autocomplete="off">
+              <button class="btn" id="btnSearchHandleCall" type="button">Buscar</button>
+            </div>
+            <div id="searchResultsCall" style="margin-top:12px"><p class="small">Digite um @ para buscar — ex.: @leo</p></div>
+          </div>
+          <div class="call-layout"><div class="call-main">
+          <div class="video-wrap">
+            <div class="video-box"><video id="localVideo" autoplay muted playsinline></video><span class="label">Você</span></div>
+            <div class="video-box"><video id="remoteVideo" autoplay playsinline></video><span class="label">A outra pessoa</span></div>
+          </div>
+          <div class="controls">
+            <button class="btn on" id="btnMic" type="button">Mic ligado</button>
+            <button class="btn on" id="btnCam" type="button">Câmera ligada</button>
+            <button class="btn" id="btnScreen" type="button">Compartilhar tela</button>
+            <button class="btn" id="btnAudioOnly" type="button">Somente áudio</button>
+            <button class="btn" id="btnEco" type="button">Economia de bateria: desligada</button>
+            <button class="btn danger" id="btnHangup" type="button">Encerrar</button>
+          </div>
+          <p class="small">Economia de bateria: abaixa a resolução do vídeo (para 480p) e reduz a taxa de quadros, para gastar menos bateria e dados. A qualidade volta ao normal quando você desligar o modo.</p>
+          <p class="small">Efeitos: o navegador pode aplicar desfoque de fundo quando disponível. Nesta versão, o efeito é simples e depende do aparelho — sem promessa de fundo virtual perfeito.</p>
+        
+          </div>
+<aside class="pacoca-call-panel" aria-label="Paçoca — assistente da chamada">
+          <div class="card">
+            <h2>Paçoca <span class="bot-tag">BOT</span></h2>
+            <p class="small">Assistente do Paçocaflix, por voz ou texto. Exemplos: “Paçoca, abrir YouTube”, “Paçoca, vamos assistir Corrida das Blogueiras”, “pode começar”, “Paçoca, abrir chamada”, “Paçoca, desenhar junto”. Quando você pedir um título, a Paçoca prepara a sessão de cinema <b>pausada</b> — ela só começa quando vocês disserem “pode começar”.</p>
+            <div class="chat-log" id="pacocaLog">
+              <div class="chat-msg pacoca">Oi! Eu sou a Paçoca. Quer assistir alguma coisa juntos? Me diz o título que eu preparo a sessão — pausada, esperando vocês.</div>
+            </div>
+            </div>
+            <div class="row">
+              <input id="pacocaInput" type="text" placeholder="Fala com a Paçoca… Ex.: Paçoca, vamos assistir Corrida das Blogueiras">
+              <button class="btn" id="btnPacocaSend" type="button">Enviar</button>
+            </div>
+            <div class="controls">
+              <button class="btn" id="btnPacocaVoice" type="button">Falar com a Paçoca</button>
+              <button class="btn ghost" id="btnPacocaStart" type="button">Pode começar</button>
+            </div>
+            <p class="status" id="pacocaStatus">Modo local: sem chave do OpenRouter, a Paçoca responde com respostas prontas no aparelho.</p>
+          </div>
+          <div class="card">
+            <h3>OpenRouter — opcional (sua chave)</h3>
+            <p class="small">Se você quiser respostas mais espertas da Paçoca, use a <b>sua própria chave do OpenRouter</b> (openrouter.ai). A chave fica <b>só no seu aparelho</b> (localStorage), <b>nunca é enviada para os nossos servidores</b> — porque não há servidor nesta versão — e <b>nunca está embutida no código</b>.</p>
+            <div class="notice">Não compartilhe sua chave no chat, por mensagem, nem com ninguém. Cole a chave <b>só aqui, nas configurações do app, no seu próprio aparelho</b>. Os modelos gratuitos do OpenRouter <b>também têm limites e cotas — não são ilimitados</b>. Se a cota acabar, a Paçoca volta sozinha para o modo local. A Paçoca usa OpenRouter, não o Gemini direto.</div>
+            <label for="openRouterKey">Chave da API do OpenRouter — opcional, só neste aparelho</label>
+            <input id="openRouterKey" type="password" placeholder="Cole sua chave do OpenRouter aqui — fica só neste aparelho" autocomplete="off">
+            <label for="openRouterModel">Modelo (padrão: um modelo gratuito)</label>
+            <select id="openRouterModel">
+              <option value="google/gemma-3-4b-it:free" selected>google/gemma-3-4b-it:free — gratuito</option>
+              <option value="meta-llama/llama-3.3-70b-instruct:free">meta-llama/llama-3.3-70b-instruct:free — gratuito</option>
+              <option value="deepseek/deepseek-r1:free">deepseek/deepseek-r1:free — gratuito</option>
+              <option value="google/gemini-2.0-flash-exp:free">google/gemini-2.0-flash-exp:free — gratuito</option>
+            </select>
+            <p class="small">Os modelos gratuitos do OpenRouter mudam com o tempo — confira a lista atual em openrouter.ai/models e troque aqui se um modelo sair da lista gratuita.</p>
+            <div class="row" style="margin-top:12px">
+              <button class="btn" id="btnSaveOpenRouter" type="button">Salvar chave neste aparelho</button>
+              <button class="btn ghost" id="btnClearOpenRouter" type="button">Apagar chave</button>
+            </div>
+            <p class="status" id="openRouterStatus">Nenhuma chave salva.</p>
+          </div>
+          <div class="card">
+            <h3>Privacidade — análise de conversa</h3>
+            <div class="toggle-row">
+              <input type="checkbox" id="privacyToggle">
+              <span><b>Permitir análise da conversa</b><br><span class="small">Nesta primeira versão, a análise é <b>opt-in e só no aparelho</b>: nada é enviado para nenhum serviço externo por padrão. A análise em segundo plano só acontece com o <b>consentimento dos dois</b> — as duas pessoas precisam ligar essa opção no próprio aparelho. Desligado = nenhuma análise.</span></span>
+            </div>
+            <p class="status" id="privacyStatus">Análise de conversa: desligada. Nada é enviado para fora do aparelho.</p>
+          </div>
+        </aside>
+        </div>
+      </section><section id="screen-watch" class="screen">
+          <button class="btn ghost small" data-go="home" type="button">Voltar</button>
+          <div class="card">
+            <h2>Assistir junto</h2>
+            <div class="session-banner cinema-banner hidden" id="sessionBanner" data-theme="cinema"><b id="sessionTitle">Sessão</b><br><span id="sessionStatus">Pausado, esperando vocês dizerem “pode começar”.</span><br><span class="cinema-state" id="sessionState">Pronto, pausado</span><br><button class="btn ghost small" id="btnEndSession" type="button" style="margin-top:10px">Encerrar sessão e voltar ao tema normal</button></div>
+            <div class="notice">YouTube: só vídeos <b>públicos</b>, pela API oficial de incorporação. Sem burlar o YouTube Premium.</div>
+            <label for="ytId">ID ou link do vídeo do YouTube</label>
+            <div class="row">
+              <input id="ytId" type="text" placeholder="Ex.: dQw4w9WgXcQ ou link do YouTube">
+              <button class="btn" id="btnLoadYt" type="button">Carregar vídeo</button>
+            </div>
+            <div id="ytPlayer" style="margin-top:14px"></div>
+            <div class="controls">
+              <button class="btn" id="btnYtPlay" type="button">Play junto</button>
+              <button class="btn ghost" id="btnYtPause" type="button">Pausar junto</button>
+              <button class="btn ghost" id="btnYtSync" type="button">Sincronizar tempo</button>
+            </div>
+            <p class="status" id="ytStatus">Nenhum vídeo carregado ainda.</p>
+          </div>
+          <div class="card">
+            <h3>Modo manual — Netflix / Disney+</h3>
+            <p class="small">Cada um abre o Netflix ou o Disney+ <b>no seu próprio aparelho, com a sua assinatura</b>. Aqui vocês só combinam e sincronizam: apertem play ao mesmo tempo e usem o botão abaixo para avisar a outra pessoa.</p>
+            <div class="notice">A tela do Netflix / Disney+ fica preta ao compartilhar a tela por causa do DRM. Não capturem, não gravem e não tentem burlar — usem o modo manual, cada um no seu app.</div>
+            <label for="manualTitle">O que vocês vão assistir?</label>
+            <input id="manualTitle" type="text" placeholder="Ex.: filme no Disney+">
+            <div class="row" style="margin-top:12px">
+              <button class="btn" id="btnManualPlay" type="button">Nós dois: play agora</button>
+              <button class="btn ghost" id="btnManualPause" type="button">Pausar para os dois</button>
+            </div>
+            <p class="status" id="manualStatus">Modo manual pronto. Nenhum vídeo incorporado aqui.</p>
+          </div>
+          <div class="card">
+            <h3>Modo cinema: ative o Não Perturbe</h3>
+            <p class="small"><b>O Paçocaflix não consegue ligar o Não Perturbe do iPhone sozinho</b> — nenhum site ou PWA consegue mudar essa configuração do sistema. Você precisa ligar manualmente, e é rapidinho:</p>
+            <ol class="small">
+              <li>Deslize do canto superior direito para baixo para abrir a <b>Central de Controle</b>.</li>
+              <li>Toque em <b>Foco</b> e depois em <b>Não Perturbe</b> (a lua).</li>
+              <li>Para escolher por quanto tempo, toque nos três pontinhos ao lado de Não Perturbe — por exemplo, “Por 1 hora” ou “Até esta noite”.</li>
+              <li>Quando acabar o filme, volte na Central de Controle e desligue o Não Perturbe.</li>
+            </ol>
+            <p class="small">Guia oficial da Apple: <a href="https://support.apple.com/pt-br/guide/iphone/iph5c3f5b77b/ios" target="_blank" rel="noopener">Ative ou agende um Foco no iPhone</a>.</p>
+            <p class="small"><b>Automação (opcional, feita por você):</b> no app <b>Atalhos</b> do iPhone, crie uma Automação → “Quando eu abrir o app Paçocaflix” → ação “Definir Foco” → Não Perturbe Ligado; e outra automação para desligar quando fechar o app. O Paçocaflix não cria nem altera essa automação por você.</p>
+          </div>
+        </section>
+
+        <section id="screen-draw" class="screen">
+          <button class="btn ghost small" data-go="home" type="button">Voltar</button>
+          <div class="card">
+            <h2>Desenhar junto</h2>
+            <p class="small">Nesta primeira versão o desenho é local (no seu aparelho) e a sincronização ao vivo precisa do servidor de sinalização — veja o README. Se vocês estiverem conectados na chamada, os traços também são enviados pela conexão de dados, quando disponível.</p>
+            <canvas id="drawCanvas" width="900" height="340"></canvas>
+            <div class="controls">
+              <input type="color" id="drawColor" value="#5865f2" style="flex:0 0 60px; padding:4px; height:44px">
+              <select id="drawSize" style="flex:0 0 120px"><option value="4">Fino</option><option value="8" selected>Médio</option><option value="14">Grosso</option></select>
+              <button class="btn ghost" id="btnClearDraw" type="button">Limpar</button>
+            </div>
+          </div>
+        </section>
+
+        <section id="screen-tasks" class="screen">
+          <button class="btn ghost small" data-go="home" type="button">Voltar</button>
+          <div class="card">
+            <h2>Afazeres do dia</h2>
+            <p class="small">A lista fica salva no aparelho (localStorage) nesta versão. Com o banco de dados gratuito (Supabase), ela passa a sincronizar entre os dois — veja o README.</p>
+            <div class="row">
+              <input id="taskInput" type="text" placeholder="Ex.: assistir um filme juntos às 21h">
+              <button class="btn" id="btnAddTask" type="button">Adicionar</button>
+            </div>
+            <div id="taskList" style="margin-top:12px"></div>
+          </div>
+        </section>
+
+        <section id="screen-photos" class="screen">
+          <button class="btn ghost small" data-go="home" type="button">Voltar</button>
+          <div class="card">
+            <h2>Fotos</h2>
+            <p class="small">Adicione fotos de vocês — elas ficam no aparelho, na tela inicial do app. Nesta versão não há envio para servidor nenhum.</p>
+            <label for="photoInput">Adicionar foto</label>
+            <input id="photoInput" type="file" accept="image/*">
+            <div class="photos" id="photoGrid" style="margin-top:14px">
+              <div class="ph">Suas fotos aparecem aqui</div>
+            </div>
+          </div>
+        </section>
+      </div>
+
+      <footer>Paçocaflix — sem anúncio, sem torrent, sem pirataria.</footer>
+    </main>
+</div>
+<nav class="tabbar" id="tabbar" aria-label="Navegação principal">
+      <button class="tab-btn active" data-go="home" type="button"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M10 20v-6h4v6h5v-8h3L12 3 2 12h3v8z"/></svg><span>Início</span></button>
+      <button class="tab-btn" data-go="call" type="button"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M17 10.5V7a1 1 0 0 0-1-1H4a1 1 0 0 0-1 1v10a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1v-3.5l4 4v-11l-4 4z"/></svg><span>Chamada</span></button>
+      <button class="tab-btn" data-go="watch" type="button"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M8 5.14v13.72c0 .8.87 1.3 1.56.88l10.5-6.86a1.04 1.04 0 0 0 0-1.76L9.56 4.26A1.04 1.04 0 0 0 8 5.14z"/></svg><span>Assistir</span></button>
+      <button class="tab-btn" data-go="draw" type="button"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 17.25V21h3.75L17.81 9.94l-3.75-3.75L3 17.25zM20.71 7.04a1 1 0 0 0 0-1.41l-2.34-2.34a1 1 0 0 0-1.41 0l-1.83 1.83 3.75 3.75 1.83-1.83z"/></svg><span>Desenhar</span></button>
+      <button class="tab-btn" data-go="tasks" type="button"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 16.17 4.83 12l-1.42 1.41L9 19 21 7l-1.41-1.41L9 16.17z"/></svg><span>Tarefas</span><span class="tab-badge hidden" id="taskBadge">0</span></button>
+      <button class="tab-btn" data-go="photos" type="button"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M21 19V5a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2zM8.5 13.5l2.5 3.01L14.5 12l4.5 6H5l3.5-4.5z"/></svg><span>Fotos</span></button>
+    </nav>
+  <script src="app.js"></script>
+</body>
+</html>
